@@ -1,0 +1,46 @@
+/*
+ * Real ADC overlay example for the recommended wiring in docs/wiring.md.
+ *
+ * Recommended analog inputs:
+ *   GPIO1 -> ACS758 output divider midpoint  -> ADC1 channel 0
+ *   GPIO2 -> battery voltage divider midpoint -> ADC1 channel 1
+ *
+ * Copy this file to:
+ *   overlays/esp32s2_lolin_mini_real_adc.overlay
+ *
+ * Then build with:
+ *   ./zdev build-real-adc
+ *
+ * Note: verify the adc1 node name and channel binding against the Zephyr
+ * version you use. This project starts with fake ADC by default so you can
+ * bring up the board before enabling this overlay.
+ */
+
+/*
+&adc1 {
+    status = "okay";
+
+    channel@0 {
+        reg = <0>;
+        zephyr,gain = "ADC_GAIN_1";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,resolution = <12>;
+    };
+
+    channel@1 {
+        reg = <1>;
+        zephyr,gain = "ADC_GAIN_1";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+        zephyr,resolution = <12>;
+    };
+};
+
+/ {
+    zephyr,user {
+        io-channels = <&adc1 0>, <&adc1 1>;
+        io-channel-names = "current", "voltage";
+    };
+};
+*/

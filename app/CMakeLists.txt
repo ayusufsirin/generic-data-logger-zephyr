@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.20.0)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(generic_data_logger)
+
+target_include_directories(app PRIVATE include)
+
+target_sources(app PRIVATE
+  src/main.c
+  src/sampler.c
+  src/sample_dispatcher.c
+  src/energy_meter.c
+  src/sensors/sensor_current_acs758.c
+  src/sensors/sensor_voltage_divider.c
+  src/sinks/uart_sink.c
+  src/util/format_utils.c
+)
+
+if(CONFIG_POWER_LOGGER_FAKE_ADC)
+  target_sources(app PRIVATE src/sensors/adc_backend_fake.c)
+endif()
+
+if(CONFIG_POWER_LOGGER_REAL_ADC)
+  target_sources(app PRIVATE src/sensors/adc_backend_zephyr.c)
+endif()
+
+if(CONFIG_POWER_LOGGER_SD_CSV)
+  target_sources(app PRIVATE src/sinks/storage_sink_sd_csv.c)
+endif()
+
+if(CONFIG_POWER_LOGGER_MQTT)
+  target_sources(app PRIVATE src/sinks/mqtt_sink.c)
+endif()
+
+if(CONFIG_POWER_LOGGER_WEB_STATUS)
+  target_sources(app PRIVATE src/sinks/web_status.c)
+endif()

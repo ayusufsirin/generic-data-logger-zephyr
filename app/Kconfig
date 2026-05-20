@@ -1,0 +1,118 @@
+mainmenu "Generic Data Logger"
+
+source "Kconfig.zephyr"
+
+menu "Generic Data Logger"
+
+choice POWER_LOGGER_ADC_BACKEND
+    prompt "ADC backend"
+    default POWER_LOGGER_FAKE_ADC
+
+config POWER_LOGGER_FAKE_ADC
+    bool "Fake ADC backend"
+    help
+      Use deterministic synthetic ADC readings. This backend is useful for
+      board bring-up, CI builds, and the first smoke test without hardware.
+
+config POWER_LOGGER_REAL_ADC
+    bool "Zephyr ADC backend"
+    depends on ADC
+    help
+      Read ADC channels defined in devicetree. Enable this after the ADC
+      pins are wired and the devicetree overlay is completed.
+
+endchoice
+
+config POWER_LOGGER_SAMPLE_PERIOD_MS
+    int "Sample period in milliseconds"
+    default 100
+    range 10 60000
+    help
+      Sampling period for the main logger loop. 100 ms means 10 Hz.
+
+config POWER_LOGGER_ENABLE_ZERO_CALIBRATION
+    bool "Run current sensor zero calibration at boot"
+    default y
+    help
+      Average the current sensor ADC voltage at boot and use that value as
+      the ACS758 zero-current point. Keep the ESC/motor idle during boot.
+
+config POWER_LOGGER_ZERO_CALIBRATION_SAMPLES
+    int "Current zero calibration sample count"
+    default 50
+    range 1 10000
+
+config POWER_LOGGER_ZERO_CALIBRATION_DELAY_MS
+    int "Delay between zero calibration samples"
+    default 10
+    range 0 1000
+
+config POWER_LOGGER_CURRENT_ZERO_MV
+    int "Fallback ACS758 zero-current output voltage in mV"
+    default 600
+    help
+      Used when boot zero calibration is disabled. This is the sensor output
+      voltage before any external ADC input divider is applied.
+
+config POWER_LOGGER_CURRENT_SENSITIVITY_UV_PER_A
+    int "ACS758 sensitivity in microvolts per ampere"
+    default 40000
+    help
+      ACS758 100A unidirectional modules are often around 40 mV/A.
+      Use 60000 for many 50A modules, 20000 for many 200A modules.
+
+config POWER_LOGGER_CURRENT_OUTPUT_DIVIDER_MILLI
+    int "Current sensor ADC input multiplier x1000"
+    default 2000
+    help
+      If ACS758 Vout is divided by a 10k/10k resistor divider before the ADC,
+      the ADC sees half the real sensor voltage, so this should be 2000.
+      Use 1000 if the sensor output is connected directly to a safe ADC range.
+
+config POWER_LOGGER_VOLTAGE_R_TOP_OHM
+    int "Voltage divider top resistor in ohms"
+    default 100000
+
+config POWER_LOGGER_VOLTAGE_R_BOTTOM_OHM
+    int "Voltage divider bottom resistor in ohms"
+    default 10000
+
+config POWER_LOGGER_UART_SINK
+    bool "Print samples to console"
+    default y
+
+config POWER_LOGGER_SD_CSV
+    bool "Enable SD/FATFS CSV sink"
+    default n
+    depends on FILE_SYSTEM
+    help
+      Writes CSV lines to CONFIG_POWER_LOGGER_CSV_PATH. This assumes the SD
+      card or FATFS volume has already been mounted by board-specific code or
+      a later storage patch.
+
+config POWER_LOGGER_CSV_PATH
+    string "CSV log path"
+    default "/SD:/LOG0001.CSV"
+    depends on POWER_LOGGER_SD_CSV
+
+config POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES
+    int "CSV fs_sync interval in samples"
+    default 10
+    depends on POWER_LOGGER_SD_CSV
+    range 1 10000
+
+config POWER_LOGGER_MQTT
+    bool "Enable MQTT telemetry sink placeholder"
+    default n
+    depends on MQTT_LIB
+    help
+      Placeholder for the MQTT sink. The first project version keeps the
+      interface ready; a later patch will add the full Zephyr MQTT client.
+
+config POWER_LOGGER_WEB_STATUS
+    bool "Enable web status placeholder"
+    default n
+    help
+      Placeholder for a future local HTTP status endpoint.
+
+endmenu
