@@ -7,8 +7,8 @@ The current hardware target is an RC/ESC power logger:
 - DOIT ESP32 DevKit V1
 - ACS758 Hall current sensor
 - Battery voltage divider
-- microSD module for future CSV logging
-- Optional future MQTT/web telemetry
+- microSD module for CSV logging
+- ESP32 AP with MQTT and local web status
 
 The project intentionally follows a simple Docker workflow:
 
@@ -18,7 +18,15 @@ The project intentionally follows a simple Docker workflow:
 - no hidden Docker volumes
 - Zephyr workspace lives directly inside this project directory
 
-The firmware code is still modular, so future patches can add SD card logging, MQTT, and web status without rewriting the project.
+The firmware uses a single default production build:
+
+- real ADC on `GPIO34` and `GPIO35`
+- SD CSV logging
+- ESP32 AP mode
+- MQTT telemetry
+- local web status endpoint
+
+Bench-only UART status output is available as an optional extra config fragment.
 
 ## Directory layout
 
@@ -39,8 +47,6 @@ generic-data-logger-zephyr/
 └── scripts/
     ├── init-workspace.sh
     ├── build.sh
-    ├── rebuild.sh
-    ├── build-real-adc.sh
     ├── flash.sh
     ├── monitor.sh
     └── init-repo.sh
@@ -86,7 +92,7 @@ bootloader/
 
 These paths are ignored by Git.
 
-## Build the default fake-ADC firmware
+## Build the production firmware
 
 ```bash
 ./scripts/build.sh
@@ -95,13 +101,20 @@ These paths are ignored by Git.
 Equivalent manual command:
 
 ```bash
-west build -b doit_esp32_devkit_v1/esp32/procpu app \
-  -d build/doit_esp32_devkit_v1_esp32_procpu
+west build -s app -b doit_esp32_devkit_v1/esp32/procpu \
+  -d build/doit_esp32_devkit_v1_esp32_procpu -p always -- \
+  -DEXTRA_CONF_FILE=configs/real_adc.conf\;configs/sd_csv.conf\;configs/mqtt_ap.conf\;configs/web_status.conf \
+  -DEXTRA_DTC_OVERLAY_FILE=overlays/doit_esp32_devkit_v1_esp32_procpu_real_adc.overlay.example
 ```
 
-The default firmware uses a fake ADC backend, so it can be built and flashed before the sensors are wired.
-
 To target a different board later, override `BOARD=...` when calling the helper scripts.
+
+Optional bench UART status mode:
+
+```bash
+EXTRA_CONF_FILE='configs/real_adc.conf;configs/uart_status.conf;configs/sd_csv.conf;configs/mqtt_ap.conf;configs/web_status.conf' \
+./scripts/build.sh
+```
 
 ## Flash
 
@@ -133,24 +146,10 @@ Press EN or RESET once after flashing if the app does not start automatically
 ESP_DEVICE=/dev/ttyUSB0 ./scripts/monitor.sh
 ```
 
-Expected output is periodic sample data from the fake ADC backend.
+Expected output depends on build mode:
 
-## Real ADC build
-
-The real ADC path is prepared for the DevKit V1 wiring plan in `docs/wiring.md`.
-
-```bash
-./scripts/build-real-adc.sh
-```
-
-This uses:
-
-```text
-app/configs/real_adc.conf
-app/overlays/doit_esp32_devkit_v1_esp32_procpu_real_adc.overlay.example
-```
-
-The example overlay enables classic ESP32 `ADC1` inputs on `GPIO34` and `GPIO35`, while avoiding `ADC2` so Wi-Fi-related conflicts are avoided.
+- production build: web, SD, and MQTT activity; little or no UART output
+- bench UART status build: periodic `power_logger_uart_sink: status:` lines
 
 ## Wiring
 
@@ -189,19 +188,12 @@ git apply 000X-some-feature.patch
 
 Implemented:
 
-- modular sample structure
-- fake ADC backend
-- classic ESP32 real ADC overlay example
+- real ADC sampling on `GPIO34` and `GPIO35`
 - ACS758 conversion layer
 - voltage divider conversion layer
 - energy integration in mAh/Wh
-- UART/console sample output
-- SD/MQTT/web sink placeholders
-
-Next recommended patch sequence:
-
-1. Validate DevKit V1 flashing and console output.
-2. Validate real ADC readings on GPIO34/GPIO35.
-3. Add SD card mount and CSV logging.
-4. Add MQTT telemetry.
-5. Add local web status endpoint.
+- SD CSV logging
+- ESP32 AP mode
+- MQTT telemetry
+- local web status endpoint
+- optional bench-only UART status sink
