@@ -1,16 +1,16 @@
 # Generic Data Logger Zephyr
 
-A lightweight Zephyr RTOS data logger project for the ESP32-S2 Mini.
+A lightweight Zephyr RTOS data logger project for the DOIT ESP32 DevKit V1 (`ESP32-WROOM-32`).
 
 The current hardware target is an RC/ESC power logger:
 
-- ESP32-S2 Mini
+- DOIT ESP32 DevKit V1
 - ACS758 Hall current sensor
 - Battery voltage divider
 - microSD module for future CSV logging
 - Optional future MQTT/web telemetry
 
-The project intentionally follows a simple **blinky-style Docker workflow**:
+The project intentionally follows a simple Docker workflow:
 
 - no custom Docker image
 - no Docker Compose
@@ -18,7 +18,7 @@ The project intentionally follows a simple **blinky-style Docker workflow**:
 - no hidden Docker volumes
 - Zephyr workspace lives directly inside this project directory
 
-The firmware code is still modular, so future patches can add real ADC, SD card logging, MQTT, and web status without rewriting the project.
+The firmware code is still modular, so future patches can add SD card logging, MQTT, and web status without rewriting the project.
 
 ## Directory layout
 
@@ -54,7 +54,7 @@ From the project root:
 ./docker-shell.sh
 ```
 
-All following commands are intended to run **inside** the Docker shell, unless noted otherwise.
+All following commands are intended to run inside the Docker shell unless noted otherwise.
 
 ## Initialize Zephyr workspace
 
@@ -95,46 +95,49 @@ These paths are ignored by Git.
 Equivalent manual command:
 
 ```bash
-west build -b esp32s2_lolin_mini app -d build/esp32s2_lolin_mini
+west build -b doit_esp32_devkit_v1/esp32/procpu app \
+  -d build/doit_esp32_devkit_v1_esp32_procpu
 ```
 
 The default firmware uses a fake ADC backend, so it can be built and flashed before the sensors are wired.
 
+To target a different board later, override `BOARD=...` when calling the helper scripts.
+
 ## Flash
 
-Put the ESP32-S2 Mini in bootloader mode if needed, then run:
+Classic ESP32 DevKit boards usually appear as `/dev/ttyUSB0` or `/dev/ttyUSB1` because they use a USB-to-UART bridge.
 
 ```bash
-ESP_DEVICE=/dev/ttyACM0 ./scripts/flash.sh
+ESP_DEVICE=/dev/ttyUSB0 ./scripts/flash.sh
 ```
 
 If your device path is different, check it on the host or inside Docker:
 
 ```bash
-ls /dev/ttyACM* /dev/ttyUSB*
+ls /dev/ttyUSB* /dev/ttyACM*
 ```
 
-ESP32-S2 bootloader sequence usually is:
+Typical ESP32 bootloader sequence:
 
 ```text
 Hold BOOT
-Press/release RESET
+Press/release EN or RESET
 Release BOOT
 Run flash command
-Press RESET after flashing if the app does not start automatically
+Press EN or RESET once after flashing if the app does not start automatically
 ```
 
 ## Monitor serial output
 
 ```bash
-ESP_DEVICE=/dev/ttyACM0 ./scripts/monitor.sh
+ESP_DEVICE=/dev/ttyUSB0 ./scripts/monitor.sh
 ```
 
 Expected output is periodic sample data from the fake ADC backend.
 
 ## Real ADC build
 
-The real ADC build is prepared but still expected to be refined after the first hardware test.
+The real ADC path is prepared for the DevKit V1 wiring plan in `docs/wiring.md`.
 
 ```bash
 ./scripts/build-real-adc.sh
@@ -144,10 +147,10 @@ This uses:
 
 ```text
 app/configs/real_adc.conf
-app/overlays/esp32s2_lolin_mini_real_adc.overlay.example
+app/overlays/doit_esp32_devkit_v1_esp32_procpu_real_adc.overlay.example
 ```
 
-After the ADC overlay is validated, the `.example` overlay can become the normal overlay for the real hardware.
+The example overlay enables classic ESP32 `ADC1` inputs on `GPIO34` and `GPIO35`, while avoiding `ADC2` so Wi-Fi-related conflicts are avoided.
 
 ## Wiring
 
@@ -159,14 +162,14 @@ docs/wiring.md
 
 Current planned pin map:
 
-| Function | ESP32-S2 Mini pin |
+| Function | DOIT ESP32 DevKit V1 pin |
 | --- | --- |
-| ACS758 current ADC | GPIO1 |
-| Battery voltage ADC | GPIO2 |
-| SD SCK | GPIO7 |
-| SD MISO | GPIO9 |
-| SD MOSI | GPIO11 |
-| SD CS | GPIO12 |
+| ACS758 current ADC | GPIO34 |
+| Battery voltage ADC | GPIO35 |
+| SD SCK | GPIO18 |
+| SD MISO | GPIO19 |
+| SD MOSI | GPIO23 |
+| SD CS | GPIO5 |
 
 ## Git workflow
 
@@ -188,6 +191,7 @@ Implemented:
 
 - modular sample structure
 - fake ADC backend
+- classic ESP32 real ADC overlay example
 - ACS758 conversion layer
 - voltage divider conversion layer
 - energy integration in mAh/Wh
@@ -196,8 +200,8 @@ Implemented:
 
 Next recommended patch sequence:
 
-1. Validate ESP32-S2 Mini console flashing.
-2. Enable real ADC raw readings on GPIO1/GPIO2.
+1. Validate DevKit V1 flashing and console output.
+2. Validate real ADC readings on GPIO34/GPIO35.
 3. Add SD card mount and CSV logging.
 4. Add MQTT telemetry.
 5. Add local web status endpoint.

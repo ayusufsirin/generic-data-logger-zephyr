@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BOARD="${BOARD:-esp32s2_lolin_mini}"
-BUILD_DIR="${BUILD_DIR:-build/${BOARD}-real-adc}"
-OVERLAY="${OVERLAY:-app/overlays/esp32s2_lolin_mini_real_adc.overlay.example}"
+BOARD="${BOARD:-doit_esp32_devkit_v1/esp32/procpu}"
+BOARD_SLUG="${BOARD//\//_}"
+BUILD_DIR="${BUILD_DIR:-build/${BOARD_SLUG}-real-adc}"
+OVERLAY="${OVERLAY:-overlays/${BOARD_SLUG}_real_adc.overlay.example}"
 
 west build -b "$BOARD" app -d "$BUILD_DIR" -p always -- \
-  -DEXTRA_CONF_FILE=app/configs/real_adc.conf \
-  -DDTC_OVERLAY_FILE="$OVERLAY"
+  -DEXTRA_CONF_FILE=configs/real_adc.conf \
+  -DEXTRA_DTC_OVERLAY_FILE="$OVERLAY"

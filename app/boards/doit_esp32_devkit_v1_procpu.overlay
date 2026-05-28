@@ -1,0 +1,15 @@
+/*
+ * Board overlay for the DOIT ESP32 DevKit V1 PROCPU target.
+ *
+ * The default firmware uses CONFIG_POWER_LOGGER_FAKE_ADC=y, so this overlay is
+ * intentionally minimal and safe.
+ *
+ * Recommended wiring is documented in docs/wiring.md.
+ *
+ * When real ADC support is enabled, add the board-specific overlay from
+ * overlays/doit_esp32_devkit_v1_esp32_procpu_real_adc.overlay.example with:
+ *
+ *   west build -b doit_esp32_devkit_v1/esp32/procpu app -- \
+ *     -DEXTRA_CONF_FILE=configs/real_adc.conf \
+ *     -DEXTRA_DTC_OVERLAY_FILE=overlays/doit_esp32_devkit_v1_esp32_procpu_real_adc.overlay
+ */
