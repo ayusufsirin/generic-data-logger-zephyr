@@ -13,3 +13,30 @@
  *     -DEXTRA_CONF_FILE=configs/real_adc.conf \
  *     -DEXTRA_DTC_OVERLAY_FILE=overlays/doit_esp32_devkit_v1_esp32_procpu_real_adc.overlay
  */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	wifi_ap: wifi_ap {
+		compatible = "espressif,esp32-wifi";
+		status = "okay";
+	};
+};
+
+&spi3 {
+	cs-gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	sdspi0: sdhc@0 {
+		compatible = "zephyr,sdhc-spi-slot";
+		reg = <0>;
+		spi-max-frequency = <400000>;
+		status = "okay";
+
+		sdmmc_spi0: sdmmc {
+			compatible = "zephyr,sdmmc-disk";
+			disk-name = "SD";
+			status = "okay";
+		};
+	};
+};
