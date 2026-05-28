@@ -1,6 +1,7 @@
 #include "uart_sink.h"
 
-#include "format_utils.h"
+#include "mqtt_sink.h"
+#include "storage_sink.h"
 
 #include <errno.h>
 
@@ -11,47 +12,58 @@ LOG_MODULE_REGISTER(power_logger_uart_sink, LOG_LEVEL_INF);
 
 #if IS_ENABLED(CONFIG_POWER_LOGGER_UART_SINK)
 
-#define UART_SINK_THREAD_STACK_SIZE 3072
+#define UART_SINK_THREAD_STACK_SIZE 2048
 #define UART_SINK_THREAD_PRIORITY   6
 
-K_MSGQ_DEFINE(uart_sink_queue, sizeof(struct power_sample),
-	      CONFIG_POWER_LOGGER_UART_QUEUE_DEPTH, 4);
 K_THREAD_STACK_DEFINE(uart_sink_thread_stack, UART_SINK_THREAD_STACK_SIZE);
 static struct k_thread uart_sink_thread_data;
 static bool uart_sink_started;
-static uint32_t uart_sink_drop_count;
+static bool uart_sink_have_sample;
+static struct power_sample uart_sink_latest_sample;
+static uint32_t uart_sink_sample_count;
 
 static void uart_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 {
-	struct power_sample sample;
-
 	ARG_UNUSED(arg1);
 	ARG_UNUSED(arg2);
 	ARG_UNUSED(arg3);
 
 	while (true) {
-		char v[24];
-		char i[24];
-		char p[24];
-		char mah[24];
-		char wh[24];
+		struct storage_sink_status storage_status = { 0 };
+		struct mqtt_sink_status mqtt_status = { 0 };
 
-		(void)k_msgq_get(&uart_sink_queue, &sample, K_FOREVER);
+		k_msleep(CONFIG_POWER_LOGGER_UART_STATUS_PERIOD_MS);
 
-		format_float_3(v, sizeof(v), sample.voltage_v);
-		format_float_3(i, sizeof(i), sample.current_a);
-		format_float_3(p, sizeof(p), sample.power_w);
-		format_float_3(mah, sizeof(mah), sample.mah);
-		format_float_3(wh, sizeof(wh), sample.wh);
+#if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
+		(void)storage_sink_get_status(&storage_status);
+#endif
 
-		LOG_INF("t=%llu ms V=%s V I=%s A P=%s W mAh=%s Wh=%s raw_i=%ld mV raw_v=%ld mV",
-			sample.time_ms, v, i, p, mah, wh,
-			(long)sample.raw_current_mv, (long)sample.raw_voltage_mv);
+#if IS_ENABLED(CONFIG_POWER_LOGGER_MQTT)
+		(void)mqtt_sink_get_status(&mqtt_status);
+#endif
 
-		if (uart_sink_drop_count > 0U) {
-			LOG_WRN("UART queue drops: %lu", (unsigned long)uart_sink_drop_count);
-			uart_sink_drop_count = 0U;
+		if (!uart_sink_have_sample) {
+			LOG_INF("status: waiting for first sample sd=%s written=%lu sd_err=%d mqtt=%s published=%lu mqtt_err=%d",
+				storage_status.ready ? "ready" : "down",
+				(unsigned long)storage_status.samples_written,
+				storage_status.last_error,
+				mqtt_status.connected ? "up" : "down",
+				(unsigned long)mqtt_status.published_samples,
+				mqtt_status.last_error);
+			continue;
 		}
+
+		LOG_INF("status: samples=%lu last_t=%llu sd=%s written=%lu sd_drops=%lu sd_err=%d mqtt=%s published=%lu mqtt_drops=%lu mqtt_err=%d",
+			(unsigned long)uart_sink_sample_count,
+			uart_sink_latest_sample.time_ms,
+			storage_status.ready ? "ready" : "down",
+			(unsigned long)storage_status.samples_written,
+			(unsigned long)storage_status.queue_drops,
+			storage_status.last_error,
+			mqtt_status.connected ? "up" : "down",
+			(unsigned long)mqtt_status.published_samples,
+			(unsigned long)mqtt_status.queue_drops,
+			mqtt_status.last_error);
 	}
 }
 
@@ -65,23 +77,19 @@ int uart_sink_init(void)
 		uart_sink_started = true;
 	}
 
-	LOG_INF("UART sink enabled");
+	LOG_INF("UART status sink enabled");
 	return 0;
 }
 
 int uart_sink_write(const struct power_sample *sample)
 {
-	int ret;
-
 	if (sample == NULL) {
 		return -EINVAL;
 	}
 
-	ret = k_msgq_put(&uart_sink_queue, sample, K_NO_WAIT);
-	if (ret < 0) {
-		uart_sink_drop_count++;
-	}
-
+	uart_sink_latest_sample = *sample;
+	uart_sink_have_sample = true;
+	uart_sink_sample_count++;
 	return 0;
 }
 

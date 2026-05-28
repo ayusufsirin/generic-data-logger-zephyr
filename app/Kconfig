@@ -78,13 +78,16 @@ config POWER_LOGGER_VOLTAGE_R_BOTTOM_OHM
     default 10000
 
 config POWER_LOGGER_UART_SINK
-    bool "Print samples to console"
-    default y
+    bool "Enable UART recorder status output"
+    default n
+    help
+      Intended for bench and bring-up use. This mode prints periodic sink
+      health summaries instead of every sample.
 
-config POWER_LOGGER_UART_QUEUE_DEPTH
-    int "UART sink queue depth"
-    default 32
-    range 4 1024
+config POWER_LOGGER_UART_STATUS_PERIOD_MS
+    int "UART status print period in milliseconds"
+    default 2000
+    range 100 60000
     depends on POWER_LOGGER_UART_SINK
 
 config POWER_LOGGER_SD_CSV

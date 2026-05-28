@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #include "power_sample.h"
 
 #ifdef __cplusplus
@@ -9,6 +12,17 @@ extern "C" {
 int storage_sink_init(void);
 int storage_sink_write(const struct power_sample *sample);
 int storage_sink_flush(void);
+
+struct storage_sink_status {
+	bool ready;
+	bool mounted;
+	bool file_open;
+	uint32_t samples_written;
+	uint32_t queue_drops;
+	int last_error;
+};
+
+int storage_sink_get_status(struct storage_sink_status *status);
 
 #ifdef __cplusplus
 }

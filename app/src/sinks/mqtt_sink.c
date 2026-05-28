@@ -36,6 +36,7 @@ static uint8_t mqtt_rx_buffer[512];
 static uint8_t mqtt_tx_buffer[512];
 static bool mqtt_connected;
 static uint16_t mqtt_message_id = 1U;
+static int mqtt_sink_last_error;
 
 static void mqtt_prepare_fds(void)
 {
@@ -53,6 +54,7 @@ static void mqtt_event_handler(struct mqtt_client *const client,
 	case MQTT_EVT_CONNACK:
 		if (evt->result == 0) {
 			mqtt_connected = true;
+			mqtt_sink_last_error = 0;
 			LOG_INF("MQTT connected: %s:%d topic=%s",
 				CONFIG_POWER_LOGGER_MQTT_BROKER_IPV4,
 				CONFIG_POWER_LOGGER_MQTT_BROKER_PORT,
@@ -263,7 +265,6 @@ static int mqtt_publish_sample(const struct power_sample *sample)
 		if (mqtt_sink_drop_count > 0U) {
 			LOG_WRN("MQTT queue drops: %lu",
 				(unsigned long)mqtt_sink_drop_count);
-			mqtt_sink_drop_count = 0U;
 		}
 	}
 
@@ -281,35 +282,48 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 	while (true) {
 		int ret;
 
-		ret = wifi_ap_start();
-		if (ret < 0) {
-			LOG_WRN("Wi-Fi AP start failed: %d", ret);
-			k_sleep(K_MSEC(CONFIG_POWER_LOGGER_MQTT_RETRY_DELAY_MS));
-			continue;
+			ret = wifi_ap_start();
+			if (ret < 0) {
+				mqtt_sink_last_error = ret;
+				LOG_WRN("Wi-Fi AP start failed: %d", ret);
+				k_sleep(K_MSEC(CONFIG_POWER_LOGGER_MQTT_RETRY_DELAY_MS));
+				continue;
+			}
+
+			ret = mqtt_connect_broker();
+			if (ret < 0) {
+				mqtt_sink_last_error = ret;
+				LOG_WRN("MQTT connect failed: %d", ret);
+				k_sleep(K_MSEC(CONFIG_POWER_LOGGER_MQTT_RETRY_DELAY_MS));
+				continue;
 		}
 
-		ret = mqtt_connect_broker();
-		if (ret < 0) {
-			LOG_WRN("MQTT connect failed: %d", ret);
-			k_sleep(K_MSEC(CONFIG_POWER_LOGGER_MQTT_RETRY_DELAY_MS));
-			continue;
-		}
-
-		while (mqtt_connected) {
-			ret = k_msgq_get(&mqtt_sink_queue, &sample,
-					 K_MSEC(MQTT_POLL_INTERVAL_MS));
+	while (mqtt_connected) {
+			ret = k_msgq_get(&mqtt_sink_queue, &sample, K_NO_WAIT);
 			if (ret == 0) {
 				ret = mqtt_publish_sample(&sample);
 				if (ret < 0) {
+					mqtt_sink_last_error = ret;
 					LOG_WRN("MQTT publish failed: %d", ret);
 					break;
 				}
+
+				/* Keep the connection serviced without stalling after each publish. */
+				ret = mqtt_process_once(0);
+				if (ret < 0) {
+					mqtt_sink_last_error = ret;
+					LOG_WRN("MQTT connection lost: %d", ret);
+					break;
+				}
+
+				continue;
 			} else if (ret != -EAGAIN) {
 				continue;
 			}
 
 			ret = mqtt_process_once(MQTT_POLL_INTERVAL_MS);
 			if (ret < 0) {
+				mqtt_sink_last_error = ret;
 				LOG_WRN("MQTT connection lost: %d", ret);
 				break;
 			}
@@ -354,6 +368,19 @@ int mqtt_sink_flush(void)
 	return 0;
 }
 
+int mqtt_sink_get_status(struct mqtt_sink_status *status)
+{
+	if (status == NULL) {
+		return -EINVAL;
+	}
+
+	status->connected = mqtt_connected;
+	status->published_samples = mqtt_sink_publish_count;
+	status->queue_drops = mqtt_sink_drop_count;
+	status->last_error = mqtt_sink_last_error;
+	return 0;
+}
+
 #else
 
 int mqtt_sink_init(void)
@@ -369,6 +396,12 @@ int mqtt_sink_write(const struct power_sample *sample)
 
 int mqtt_sink_flush(void)
 {
+	return -ENOTSUP;
+}
+
+int mqtt_sink_get_status(struct mqtt_sink_status *status)
+{
+	ARG_UNUSED(status);
 	return -ENOTSUP;
 }
 

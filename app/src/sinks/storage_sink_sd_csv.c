@@ -39,6 +39,7 @@ static bool storage_sink_file_open;
 static bool storage_sink_ready;
 static uint32_t storage_sink_drop_count;
 static uint32_t storage_sink_sample_count;
+static int storage_sink_last_error;
 
 static int storage_write_all(const char *data, size_t len)
 {
@@ -72,7 +73,6 @@ static void storage_sink_reset_state(void)
 	}
 
 	storage_sink_ready = false;
-	storage_sink_sample_count = 0U;
 }
 
 static int storage_sink_mount_and_open(void)
@@ -120,6 +120,7 @@ static int storage_sink_mount_and_open(void)
 	}
 
 	storage_sink_ready = true;
+	storage_sink_last_error = 0;
 	LOG_INF("CSV sink opened: %s", CONFIG_POWER_LOGGER_CSV_PATH);
 	return 0;
 }
@@ -173,7 +174,6 @@ static int storage_sink_write_sample(const struct power_sample *sample)
 		if (storage_sink_drop_count > 0U) {
 			LOG_WRN("SD queue drops: %lu",
 				(unsigned long)storage_sink_drop_count);
-			storage_sink_drop_count = 0U;
 		}
 	}
 
@@ -194,6 +194,7 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 		if (!storage_sink_ready) {
 			ret = storage_sink_mount_and_open();
 			if (ret < 0) {
+				storage_sink_last_error = ret;
 				LOG_WRN("SD mount/open failed: %d", ret);
 				storage_sink_reset_state();
 				k_sleep(K_MSEC(CONFIG_POWER_LOGGER_SD_RETRY_DELAY_MS));
@@ -203,12 +204,13 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 		(void)k_msgq_get(&storage_sink_queue, &sample, K_FOREVER);
 
-		ret = storage_sink_write_sample(&sample);
-		if (ret < 0) {
-			LOG_ERR("SD write failed: %d", ret);
-			storage_sink_reset_state();
-			k_sleep(K_MSEC(CONFIG_POWER_LOGGER_SD_RETRY_DELAY_MS));
-		}
+			ret = storage_sink_write_sample(&sample);
+			if (ret < 0) {
+				storage_sink_last_error = ret;
+				LOG_ERR("SD write failed: %d", ret);
+				storage_sink_reset_state();
+				k_sleep(K_MSEC(CONFIG_POWER_LOGGER_SD_RETRY_DELAY_MS));
+			}
 	}
 }
 
@@ -250,6 +252,21 @@ int storage_sink_flush(void)
 	return fs_sync(&storage_log_file);
 }
 
+int storage_sink_get_status(struct storage_sink_status *status)
+{
+	if (status == NULL) {
+		return -EINVAL;
+	}
+
+	status->ready = storage_sink_ready;
+	status->mounted = storage_sink_mounted;
+	status->file_open = storage_sink_file_open;
+	status->samples_written = storage_sink_sample_count;
+	status->queue_drops = storage_sink_drop_count;
+	status->last_error = storage_sink_last_error;
+	return 0;
+}
+
 #else
 
 int storage_sink_init(void)
@@ -265,6 +282,12 @@ int storage_sink_write(const struct power_sample *sample)
 
 int storage_sink_flush(void)
 {
+	return -ENOTSUP;
+}
+
+int storage_sink_get_status(struct storage_sink_status *status)
+{
+	ARG_UNUSED(status);
 	return -ENOTSUP;
 }
 

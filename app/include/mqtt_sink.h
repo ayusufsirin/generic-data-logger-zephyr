@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #include "power_sample.h"
 
 #ifdef __cplusplus
@@ -9,6 +12,15 @@ extern "C" {
 int mqtt_sink_init(void);
 int mqtt_sink_write(const struct power_sample *sample);
 int mqtt_sink_flush(void);
+
+struct mqtt_sink_status {
+	bool connected;
+	uint32_t published_samples;
+	uint32_t queue_drops;
+	int last_error;
+};
+
+int mqtt_sink_get_status(struct mqtt_sink_status *status);
 
 #ifdef __cplusplus
 }
