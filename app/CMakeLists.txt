@@ -35,3 +35,7 @@ endif()
 if(CONFIG_POWER_LOGGER_WEB_STATUS)
   target_sources(app PRIVATE src/sinks/web_status.c)
 endif()
+
+if(CONFIG_POWER_LOGGER_WIFI_AP)
+  target_sources(app PRIVATE src/wifi_ap.c)
+endif()
