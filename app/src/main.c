@@ -7,52 +7,74 @@
 
 LOG_MODULE_REGISTER(power_logger_main, LOG_LEVEL_INF);
 
+#define SAMPLER_THREAD_STACK_SIZE 3072
+#define SAMPLER_THREAD_PRIORITY   4
+
+K_THREAD_STACK_DEFINE(sampler_thread_stack, SAMPLER_THREAD_STACK_SIZE);
+static struct k_thread sampler_thread_data;
+
+static void sampler_thread_entry(void *arg1, void *arg2, void *arg3)
+{
+	struct sampler_context *sampler = arg1;
+
+	ARG_UNUSED(arg2);
+	ARG_UNUSED(arg3);
+
+	while (true) {
+		struct power_sample sample;
+		int ret;
+
+		ret = sampler_sample_once(sampler, &sample);
+		if (ret < 0) {
+			LOG_ERR("sample_once failed: %d", ret);
+		} else {
+			(void)sample_dispatcher_dispatch(&sample);
+		}
+
+		k_msleep(CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS);
+	}
+}
+
 int main(void)
 {
-    struct sampler_context sampler;
+	static struct sampler_context sampler;
+	int ret;
 
-    LOG_INF("Generic Data Logger boot");
-    LOG_INF("sample_period_ms=%d fake_adc=%d real_adc=%d",
-            CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS,
-            IS_ENABLED(CONFIG_POWER_LOGGER_FAKE_ADC),
-            IS_ENABLED(CONFIG_POWER_LOGGER_REAL_ADC));
+	LOG_INF("Generic Data Logger boot");
+	LOG_INF("sample_period_ms=%d fake_adc=%d real_adc=%d",
+		CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS,
+		IS_ENABLED(CONFIG_POWER_LOGGER_FAKE_ADC),
+		IS_ENABLED(CONFIG_POWER_LOGGER_REAL_ADC));
 
-    int ret = sampler_init(&sampler);
-    if (ret < 0) {
-        LOG_ERR("sampler_init failed: %d", ret);
-        return 0;
-    }
+	ret = sampler_init(&sampler);
+	if (ret < 0) {
+		LOG_ERR("sampler_init failed: %d", ret);
+		return 0;
+	}
 
-    if (IS_ENABLED(CONFIG_POWER_LOGGER_ENABLE_ZERO_CALIBRATION)) {
-        LOG_INF("Keep motor/ESC idle: starting current zero calibration");
-        ret = sampler_calibrate_current_zero(&sampler);
-        if (ret < 0) {
-            LOG_ERR("current zero calibration failed: %d", ret);
-            return 0;
-        }
-    }
+	if (IS_ENABLED(CONFIG_POWER_LOGGER_ENABLE_ZERO_CALIBRATION)) {
+		LOG_INF("Keep motor/ESC idle: starting current zero calibration");
+		ret = sampler_calibrate_current_zero(&sampler);
+		if (ret < 0) {
+			LOG_ERR("current zero calibration failed: %d", ret);
+			return 0;
+		}
+	}
 
-    ret = sample_dispatcher_init();
-    if (ret < 0) {
-        LOG_ERR("sample_dispatcher_init failed: %d", ret);
-        return 0;
-    }
+	ret = sample_dispatcher_init();
+	if (ret < 0) {
+		LOG_ERR("sample_dispatcher_init failed: %d", ret);
+		return 0;
+	}
 
-    while (true) {
-        struct power_sample sample;
+	k_thread_create(&sampler_thread_data, sampler_thread_stack,
+			K_THREAD_STACK_SIZEOF(sampler_thread_stack),
+			sampler_thread_entry, &sampler, NULL, NULL,
+			SAMPLER_THREAD_PRIORITY, 0, K_NO_WAIT);
 
-        ret = sampler_sample_once(&sampler, &sample);
-        if (ret < 0) {
-            LOG_ERR("sample_once failed: %d", ret);
-        } else {
-            ret = sample_dispatcher_dispatch(&sample);
-            if (ret < 0) {
-                LOG_WRN("sample dispatch returned error: %d", ret);
-            }
-        }
+	while (true) {
+		k_sleep(K_FOREVER);
+	}
 
-        k_msleep(CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS);
-    }
-
-    return 0;
+	return 0;
 }

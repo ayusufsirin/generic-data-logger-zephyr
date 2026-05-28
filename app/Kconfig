@@ -81,19 +81,31 @@ config POWER_LOGGER_UART_SINK
     bool "Print samples to console"
     default y
 
+config POWER_LOGGER_UART_QUEUE_DEPTH
+    int "UART sink queue depth"
+    default 32
+    range 4 1024
+    depends on POWER_LOGGER_UART_SINK
+
 config POWER_LOGGER_SD_CSV
     bool "Enable SD/FATFS CSV sink"
     default n
     depends on FILE_SYSTEM
     help
-      Writes CSV lines to CONFIG_POWER_LOGGER_CSV_PATH. This assumes the SD
-      card or FATFS volume has already been mounted by board-specific code or
-      a later storage patch.
+      Writes CSV lines to CONFIG_POWER_LOGGER_CSV_PATH through a dedicated
+      worker thread. The ESP32 SPI SD slot still requires a matching
+      devicetree overlay and SD/FATFS support config fragment.
 
 config POWER_LOGGER_CSV_PATH
     string "CSV log path"
     default "/SD:/LOG0001.CSV"
     depends on POWER_LOGGER_SD_CSV
+
+config POWER_LOGGER_SD_QUEUE_DEPTH
+    int "SD sink queue depth"
+    default 256
+    depends on POWER_LOGGER_SD_CSV
+    range 4 4096
 
 config POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES
     int "CSV fs_sync interval in samples"
@@ -101,18 +113,115 @@ config POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES
     depends on POWER_LOGGER_SD_CSV
     range 1 10000
 
-config POWER_LOGGER_MQTT
-    bool "Enable MQTT telemetry sink placeholder"
-    default n
-    depends on MQTT_LIB
+config POWER_LOGGER_SD_RETRY_DELAY_MS
+    int "Delay before retrying SD mount/open after failure"
+    default 5000
+    depends on POWER_LOGGER_SD_CSV
+    range 100 60000
+
+config POWER_LOGGER_SD_PROGRESS_EVERY_N_SAMPLES
+    int "Print SD progress every N samples"
+    default 100
+    depends on POWER_LOGGER_SD_CSV
+    range 0 1000000
     help
-      Placeholder for the MQTT sink. The first project version keeps the
-      interface ready; a later patch will add the full Zephyr MQTT client.
+      Set to 0 to disable periodic SD progress prints.
+
+config POWER_LOGGER_WIFI_AP
+    bool "Enable ESP32 Wi-Fi access point service"
+    default n
+    depends on WIFI
+
+config POWER_LOGGER_WIFI_AP_SSID
+    string "ESP32 AP SSID"
+    default "Generic-Data-Logger"
+    depends on POWER_LOGGER_WIFI_AP
+
+config POWER_LOGGER_WIFI_AP_PSK
+    string "ESP32 AP PSK"
+    default ""
+    depends on POWER_LOGGER_WIFI_AP
+    help
+      Leave empty for an open access point.
+
+config POWER_LOGGER_WIFI_AP_IP_ADDRESS
+    string "ESP32 AP IPv4 address"
+    default "192.168.4.1"
+    depends on POWER_LOGGER_WIFI_AP
+
+config POWER_LOGGER_WIFI_AP_NETMASK
+    string "ESP32 AP IPv4 netmask"
+    default "255.255.255.0"
+    depends on POWER_LOGGER_WIFI_AP
+
+config POWER_LOGGER_MQTT
+    bool "Enable MQTT telemetry sink"
+    default n
+    depends on MQTT_LIB && POWER_LOGGER_WIFI_AP
+    help
+      Publish each sampled power frame over MQTT through the ESP32 AP.
+
+config POWER_LOGGER_MQTT_QUEUE_DEPTH
+    int "MQTT sink queue depth"
+    default 256
+    depends on POWER_LOGGER_MQTT
+    range 4 4096
+
+config POWER_LOGGER_MQTT_PROGRESS_EVERY_N_SAMPLES
+    int "Print MQTT publish progress every N samples"
+    default 100
+    depends on POWER_LOGGER_MQTT
+    range 0 1000000
+    help
+      Set to 0 to disable periodic MQTT progress prints.
+
+config POWER_LOGGER_MQTT_BROKER_IPV4
+    string "MQTT broker IPv4 address"
+    default "192.168.4.11"
+    depends on POWER_LOGGER_MQTT
+    help
+      Default assumes the host broker is the first DHCP client attached
+      to the ESP32 AP.
+
+config POWER_LOGGER_MQTT_BROKER_PORT
+    int "MQTT broker TCP port"
+    default 1883
+    depends on POWER_LOGGER_MQTT
+    range 1 65535
+
+config POWER_LOGGER_MQTT_TOPIC
+    string "MQTT topic"
+    default "power/sample"
+    depends on POWER_LOGGER_MQTT
+
+config POWER_LOGGER_MQTT_CLIENT_ID
+    string "MQTT client id"
+    default "generic-data-logger"
+    depends on POWER_LOGGER_MQTT
+
+config POWER_LOGGER_MQTT_KEEPALIVE_SEC
+    int "MQTT keepalive in seconds"
+    default 30
+    depends on POWER_LOGGER_MQTT
+    range 5 3600
+
+config POWER_LOGGER_MQTT_RETRY_DELAY_MS
+    int "Delay before retrying MQTT after failure"
+    default 2000
+    depends on POWER_LOGGER_MQTT
+    range 100 60000
 
 config POWER_LOGGER_WEB_STATUS
-    bool "Enable web status placeholder"
+    bool "Enable local web status endpoint"
     default n
+    depends on NET_SOCKETS && POWER_LOGGER_WIFI_AP
     help
-      Placeholder for a future local HTTP status endpoint.
+      Serve a simple HTTP status page and JSON snapshot over the ESP32 AP.
+
+config POWER_LOGGER_WEB_STATUS_PORT
+    int "Web status HTTP port"
+    default 8080
+    depends on POWER_LOGGER_WEB_STATUS
+    range 1 65535
 
 endmenu
