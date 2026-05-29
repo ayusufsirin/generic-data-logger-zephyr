@@ -2,6 +2,9 @@
 
 #include "format_utils.h"
 #include "wifi_ap.h"
+#if defined(CONFIG_POWER_LOGGER_SD_CSV)
+#include "storage_sink.h"
+#endif
 
 #include <errno.h>
 #include <stdbool.h>
@@ -16,7 +19,8 @@ LOG_MODULE_REGISTER(power_logger_web_status, LOG_LEVEL_INF);
 #if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS)
 
 #define WEB_STATUS_THREAD_STACK_SIZE 4096
-#define WEB_STATUS_THREAD_PRIORITY   5
+#define WEB_STATUS_THREAD_PRIORITY   6
+#define WEB_STATUS_SD_STARTUP_WAIT_MS 2000
 
 K_THREAD_STACK_DEFINE(web_status_thread_stack, WEB_STATUS_THREAD_STACK_SIZE);
 static struct k_thread web_status_thread_data;
@@ -24,6 +28,25 @@ static struct k_mutex web_status_lock;
 static bool web_status_started;
 static bool web_status_have_sample;
 static struct power_sample web_status_latest_sample;
+
+#if defined(CONFIG_POWER_LOGGER_SD_CSV)
+static void web_status_wait_for_storage_startup(void)
+{
+	int64_t deadline = k_uptime_get() + WEB_STATUS_SD_STARTUP_WAIT_MS;
+
+	while (k_uptime_get() < deadline) {
+		struct storage_sink_status status;
+
+		if (storage_sink_get_status(&status) == 0) {
+			if (status.ready || (status.last_error != 0)) {
+				break;
+			}
+		}
+
+		k_sleep(K_MSEC(100));
+	}
+}
+#endif
 
 static int web_status_send_all(int client_fd, const char *buf, size_t len)
 {
@@ -160,6 +183,10 @@ static void web_status_thread_entry(void *arg1, void *arg2, void *arg3)
 		int client_fd;
 		int ret;
 		int opt = 1;
+
+#if defined(CONFIG_POWER_LOGGER_SD_CSV)
+		web_status_wait_for_storage_startup();
+#endif
 
 		ret = wifi_ap_start();
 		if (ret < 0) {

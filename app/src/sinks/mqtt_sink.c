@@ -2,6 +2,9 @@
 
 #include "format_utils.h"
 #include "wifi_ap.h"
+#if defined(CONFIG_POWER_LOGGER_SD_CSV)
+#include "storage_sink.h"
+#endif
 
 #include <errno.h>
 #include <stdbool.h>
@@ -17,9 +20,10 @@ LOG_MODULE_REGISTER(power_logger_mqtt_sink, LOG_LEVEL_INF);
 #if IS_ENABLED(CONFIG_POWER_LOGGER_MQTT)
 
 #define MQTT_THREAD_STACK_SIZE      4608
-#define MQTT_THREAD_PRIORITY        5
+#define MQTT_THREAD_PRIORITY        6
 #define MQTT_CONNECT_TIMEOUT_MS 5000
 #define MQTT_POLL_INTERVAL_MS    250
+#define MQTT_SD_STARTUP_WAIT_MS  2000
 
 K_MSGQ_DEFINE(mqtt_sink_queue, sizeof(struct power_sample),
 	      CONFIG_POWER_LOGGER_MQTT_QUEUE_DEPTH, 4);
@@ -37,6 +41,25 @@ static uint8_t mqtt_tx_buffer[512];
 static bool mqtt_connected;
 static uint16_t mqtt_message_id = 1U;
 static int mqtt_sink_last_error;
+
+#if defined(CONFIG_POWER_LOGGER_SD_CSV)
+static void mqtt_wait_for_storage_startup(void)
+{
+	int64_t deadline = k_uptime_get() + MQTT_SD_STARTUP_WAIT_MS;
+
+	while (k_uptime_get() < deadline) {
+		struct storage_sink_status status;
+
+		if (storage_sink_get_status(&status) == 0) {
+			if (status.ready || (status.last_error != 0)) {
+				break;
+			}
+		}
+
+		k_sleep(K_MSEC(100));
+	}
+}
+#endif
 
 static void mqtt_prepare_fds(void)
 {
@@ -281,6 +304,10 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 	while (true) {
 		int ret;
+
+#if defined(CONFIG_POWER_LOGGER_SD_CSV)
+		mqtt_wait_for_storage_startup();
+#endif
 
 			ret = wifi_ap_start();
 			if (ret < 0) {
