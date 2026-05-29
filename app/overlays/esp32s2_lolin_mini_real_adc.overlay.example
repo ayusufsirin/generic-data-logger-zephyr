@@ -1,46 +1,44 @@
 /*
- * Real ADC overlay example for the recommended wiring in docs/wiring.md.
+ * Real ADC overlay example for the ESP32-S2 LOLIN Mini.
  *
- * Recommended analog inputs:
- *   GPIO1 -> ACS758 output divider midpoint  -> ADC1 channel 0
- *   GPIO2 -> battery voltage divider midpoint -> ADC1 channel 1
+ * Hardware: ADC0 (hardware ADC1) on ESP32-S2
+ *   GPIO1 -> ADC0 channel 0 -> current sensor (ACS758 output divider midpoint)
+ *   GPIO2 -> ADC0 channel 1 -> battery voltage divider midpoint
  *
  * Copy this file to:
  *   overlays/esp32s2_lolin_mini_real_adc.overlay
  *
  * Then build with:
- *   ./zdev build-real-adc
- *
- * Note: verify the adc1 node name and channel binding against the Zephyr
- * version you use. This project starts with fake ADC by default so you can
- * bring up the board before enabling this overlay.
+ *   west build -b esp32s2_lolin_mini app -- \
+ *     -DEXTRA_CONF_FILE=configs/real_adc.conf \
+ *     -DDTC_OVERLAY_FILE=overlays/esp32s2_lolin_mini_real_adc.overlay
  */
 
-/*
-&adc1 {
-    status = "okay";
+&adc0 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
 
-    channel@0 {
-        reg = <0>;
-        zephyr,gain = "ADC_GAIN_1";
-        zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
-        zephyr,resolution = <12>;
-    };
+	channel@0 {
+		reg = <0>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
 
-    channel@1 {
-        reg = <1>;
-        zephyr,gain = "ADC_GAIN_1";
-        zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
-        zephyr,resolution = <12>;
-    };
+	channel@1 {
+		reg = <1>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
 };
 
 / {
-    zephyr,user {
-        io-channels = <&adc1 0>, <&adc1 1>;
-        io-channel-names = "current", "voltage";
-    };
+	zephyr,user {
+		io-channels = <&adc0 0>, <&adc0 1>;
+		io-channel-names = "current", "voltage";
+	};
 };
-*/

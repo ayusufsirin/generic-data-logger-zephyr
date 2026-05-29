@@ -1,15 +1,51 @@
 /*
  * Board overlay for the ESP32-S2 Mini / LOLIN S2 Mini target.
  *
- * The first firmware revision uses CONFIG_POWER_LOGGER_FAKE_ADC=y, so this
- * overlay is intentionally minimal and safe.
+ * Hardware configuration:
+ *   - Wi-Fi AP enabled
+ *   - SPI2 (FSPI) with SD card on GPIO10 (CS), GPIO11 (MOSI),
+ *     GPIO12 (SCK), GPIO13 (MISO)
+ *   - ADC on ADC0 (channels 0 and 1 via GPIO1 and GPIO2)
  *
  * Recommended wiring is documented in docs/wiring.md.
- *
- * When real ADC support is enabled, create a board-specific ADC overlay from
- * overlays/esp32s2_lolin_mini_real_adc.overlay.example and pass it with:
- *
- *   west build -b esp32s2_lolin_mini . -- \
- *     -DEXTRA_CONF_FILE=configs/real_adc.conf \
- *     -DDTC_OVERLAY_FILE=overlays/esp32s2_lolin_mini_real_adc.overlay
  */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pinctrl/esp32s2-pinctrl.h>
+
+/ {
+	wifi_ap: wifi_ap {
+		compatible = "espressif,esp32-wifi";
+		status = "okay";
+	};
+};
+
+&pinctrl {
+	spi2_default: spi2_default {
+		group1 {
+			pinmux = <SPIM2_SCLK_GPIO12>, <SPIM2_MOSI_GPIO11>, <SPIM2_MISO_GPIO13>;
+		};
+	};
+};
+
+&spi2 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	pinctrl-0 = <&spi2_default>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	sdspi0: sdhc@0 {
+		compatible = "zephyr,sdhc-spi-slot";
+		reg = <0>;
+		spi-max-frequency = <400000>;
+		status = "okay";
+
+		sdmmc_spi0: sdmmc {
+			compatible = "zephyr,sdmmc-disk";
+			disk-name = "SD";
+			status = "okay";
+		};
+	};
+};
