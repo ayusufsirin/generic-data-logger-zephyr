@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/dhcpv4_server.h>
 #include <zephyr/net/net_if.h>
@@ -19,6 +20,7 @@ LOG_MODULE_REGISTER(power_logger_wifi_ap, LOG_LEVEL_INF);
 
 static struct net_if *wifi_ap_iface;
 static struct net_mgmt_event_callback wifi_ap_cb;
+K_MUTEX_DEFINE(wifi_ap_lock);
 static bool wifi_ap_cb_registered;
 static bool wifi_ap_started;
 
@@ -58,6 +60,9 @@ static void wifi_ap_event_handler(struct net_mgmt_event_callback *cb, uint64_t e
 static int wifi_ap_enable_dhcp_server(void)
 {
 	struct net_in_addr ap_addr;
+#ifdef CONFIG_NET_DHCPV4_SERVER_OPTION_DNS_ADDRESS
+	struct net_in_addr dns_addr;
+#endif
 	struct net_in_addr netmask;
 	struct net_in_addr pool_start;
 
@@ -70,6 +75,17 @@ static int wifi_ap_enable_dhcp_server(void)
 			  &netmask) != 0) {
 		return -EINVAL;
 	}
+
+#ifdef CONFIG_NET_DHCPV4_SERVER_OPTION_DNS_ADDRESS
+	if ((CONFIG_NET_DHCPV4_SERVER_OPTION_DNS_ADDRESS[0] != '\0') &&
+	    (net_addr_pton(AF_INET, CONFIG_NET_DHCPV4_SERVER_OPTION_DNS_ADDRESS,
+			   &dns_addr) == 0) &&
+	    (memcmp(&ap_addr, &dns_addr, sizeof(ap_addr)) != 0)) {
+		LOG_WRN("DHCP DNS %s differs from AP IP %s",
+			CONFIG_NET_DHCPV4_SERVER_OPTION_DNS_ADDRESS,
+			CONFIG_POWER_LOGGER_WIFI_AP_IP_ADDRESS);
+	}
+#endif
 
 	net_if_ipv4_set_gw(wifi_ap_iface, &ap_addr);
 
@@ -99,7 +115,10 @@ int wifi_ap_start(void)
 	struct wifi_connect_req_params ap_config = { 0 };
 	int ret;
 
+	k_mutex_lock(&wifi_ap_lock, K_FOREVER);
+
 	if (wifi_ap_started) {
+		k_mutex_unlock(&wifi_ap_lock);
 		return 0;
 	}
 
@@ -112,11 +131,13 @@ int wifi_ap_start(void)
 
 	wifi_ap_iface = net_if_get_wifi_sap();
 	if (wifi_ap_iface == NULL) {
+		k_mutex_unlock(&wifi_ap_lock);
 		return -ENODEV;
 	}
 
 	ret = wifi_ap_enable_dhcp_server();
 	if (ret < 0) {
+		k_mutex_unlock(&wifi_ap_lock);
 		return ret;
 	}
 
@@ -132,10 +153,12 @@ int wifi_ap_start(void)
 	ret = net_mgmt(NET_REQUEST_WIFI_AP_ENABLE, wifi_ap_iface, &ap_config,
 		       sizeof(ap_config));
 	if (ret < 0) {
+		k_mutex_unlock(&wifi_ap_lock);
 		return ret;
 	}
 
 	wifi_ap_started = true;
+	k_mutex_unlock(&wifi_ap_lock);
 	return 0;
 }
 

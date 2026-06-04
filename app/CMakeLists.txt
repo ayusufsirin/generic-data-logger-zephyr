@@ -29,12 +29,20 @@ if(CONFIG_POWER_LOGGER_SD_CSV)
   target_sources(app PRIVATE src/sinks/storage_sink_sd_csv.c)
 endif()
 
+if(CONFIG_POWER_LOGGER_SD_CSV OR CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
+  target_sources(app PRIVATE src/storage_fs.c)
+endif()
+
 if(CONFIG_POWER_LOGGER_MQTT)
   target_sources(app PRIVATE src/sinks/mqtt_sink.c)
 endif()
 
 if(CONFIG_POWER_LOGGER_WEB_STATUS)
   target_sources(app PRIVATE src/sinks/web_status.c)
+endif()
+
+if(CONFIG_POWER_LOGGER_WEB_STATUS_CAPTIVE_DNS)
+  target_sources(app PRIVATE src/captive_dns.c)
 endif()
 
 if(CONFIG_POWER_LOGGER_WIFI_AP)

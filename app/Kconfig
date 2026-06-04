@@ -237,11 +237,36 @@ config POWER_LOGGER_WEB_STATUS
     default n
     depends on NET_SOCKETS && POWER_LOGGER_WIFI_AP
     help
-      Serve a simple HTTP status page and JSON snapshot over the ESP32 AP.
+      Serve a local dashboard and JSON status endpoint over the ESP32 AP.
+
+config POWER_LOGGER_WEB_STATUS_SD_ASSETS
+    bool "Serve dashboard files from SD card"
+    default y
+    depends on POWER_LOGGER_WEB_STATUS && FILE_SYSTEM
+    help
+      Serve `/`, `/index.html`, and other static dashboard files from the
+      mounted SD card to keep the MCU flash footprint small. A small built-in
+      fallback page is still available when the card is missing.
+
+config POWER_LOGGER_WEB_STATUS_FS_ROOT
+    string "Dashboard filesystem root"
+    default "/SD:/www"
+    depends on POWER_LOGGER_WEB_STATUS_SD_ASSETS
+    help
+      Filesystem directory used as the HTTP document root for the local AP
+      dashboard.
+
+config POWER_LOGGER_WEB_STATUS_CAPTIVE_DNS
+    bool "Enable captive DNS responder"
+    default y
+    depends on POWER_LOGGER_WEB_STATUS && NET_UDP
+    help
+      Answer AP-side DNS queries with the ESP32 AP IP so common devices open
+      the local dashboard as a captive portal.
 
 config POWER_LOGGER_WEB_STATUS_PORT
     int "Web status HTTP port"
-    default 8080
+    default 80
     depends on POWER_LOGGER_WEB_STATUS
     range 1 65535
 

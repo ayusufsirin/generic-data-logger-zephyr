@@ -1,26 +1,27 @@
 #include "web_status.h"
 
+#include "captive_dns.h"
 #include "format_utils.h"
+#include "storage_fs.h"
 #include "wifi_ap.h"
-#if defined(CONFIG_POWER_LOGGER_SD_CSV)
-#include "storage_sink.h"
-#endif
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
+#include <zephyr/fs/fs.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/socket.h>
+#include <zephyr/sys/util.h>
 
 LOG_MODULE_REGISTER(power_logger_web_status, LOG_LEVEL_INF);
 
 #if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS)
 
-#define WEB_STATUS_THREAD_STACK_SIZE 4096
+#define WEB_STATUS_THREAD_STACK_SIZE 5120
 #define WEB_STATUS_THREAD_PRIORITY   6
-#define WEB_STATUS_SD_STARTUP_WAIT_MS 2000
 
 K_THREAD_STACK_DEFINE(web_status_thread_stack, WEB_STATUS_THREAD_STACK_SIZE);
 static struct k_thread web_status_thread_data;
@@ -29,24 +30,27 @@ static bool web_status_started;
 static bool web_status_have_sample;
 static struct power_sample web_status_latest_sample;
 
-#if defined(CONFIG_POWER_LOGGER_SD_CSV)
-static void web_status_wait_for_storage_startup(void)
-{
-	int64_t deadline = k_uptime_get() + WEB_STATUS_SD_STARTUP_WAIT_MS;
+struct web_request {
+	bool head_only;
+	char path[192];
+};
 
-	while (k_uptime_get() < deadline) {
-		struct storage_sink_status status;
-
-		if (storage_sink_get_status(&status) == 0) {
-			if (status.ready || (status.last_error != 0)) {
-				break;
-			}
-		}
-
-		k_sleep(K_MSEC(100));
-	}
-}
-#endif
+static const char web_status_fallback_page[] =
+	"<!doctype html><html><head><meta charset=\"utf-8\">"
+	"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+	"<title>Generic Data Logger</title>"
+	"<style>body{font-family:system-ui,sans-serif;margin:24px;background:#f4efe4;"
+	"color:#1f1a14}main{max-width:680px;margin:0 auto;background:#fffaf1;"
+	"border:1px solid #d8ccb7;border-radius:18px;padding:18px 20px;"
+	"box-shadow:0 12px 30px rgba(46,32,13,.08)}pre{background:#f1e7d4;"
+	"padding:12px;border-radius:12px;overflow:auto}code{font-family:ui-monospace,monospace}"
+	"</style></head><body><main><h1>Generic Data Logger</h1>"
+	"<p>SD dashboard files are not available yet. This built-in page is polling "
+	"<code>/status.json</code> directly.</p><pre id=\"status\">waiting...</pre>"
+	"<script>async function update(){try{const r=await fetch('/status.json',{cache:'no-store'});"
+	"document.getElementById('status').textContent=JSON.stringify(await r.json(),null,2);}"
+	"catch(e){document.getElementById('status').textContent='request failed: '+e;}}"
+	"update();setInterval(update,1000);</script></main></body></html>\n";
 
 static int web_status_send_all(int client_fd, const char *buf, size_t len)
 {
@@ -62,6 +66,48 @@ static int web_status_send_all(int client_fd, const char *buf, size_t len)
 	}
 
 	return 0;
+}
+
+static int web_status_send_headers(int client_fd, const char *status_line,
+				       const char *content_type, size_t content_length,
+				       const char *extra_headers)
+{
+	char response[512];
+	int ret;
+
+	ret = snprintk(response, sizeof(response),
+		       "%s\r\n"
+		       "Content-Type: %s\r\n"
+		       "Cache-Control: no-store\r\n"
+		       "Connection: close\r\n"
+		       "Content-Length: %u\r\n"
+		       "%s"
+		       "\r\n",
+		       status_line,
+		       content_type,
+		       (unsigned int)content_length,
+		       extra_headers == NULL ? "" : extra_headers);
+	if ((ret <= 0) || ((size_t)ret >= sizeof(response))) {
+		return -ENOMEM;
+	}
+
+	return web_status_send_all(client_fd, response, (size_t)ret);
+}
+
+static int web_status_send_body_response(int client_fd, const char *status_line,
+					 const char *content_type, const char *body,
+					 size_t body_len, bool head_only,
+					 const char *extra_headers)
+{
+	int ret;
+
+	ret = web_status_send_headers(client_fd, status_line, content_type, body_len,
+				      extra_headers);
+	if (ret < 0 || head_only) {
+		return ret;
+	}
+
+	return web_status_send_all(client_fd, body, body_len);
 }
 
 static int web_status_build_json(char *buf, size_t len)
@@ -97,77 +143,313 @@ static int web_status_build_json(char *buf, size_t len)
 			(long)sample.raw_current_mv, (long)sample.raw_voltage_mv);
 }
 
+static int web_status_parse_request(const char *request, struct web_request *parsed)
+{
+	char method[8];
+	char target[sizeof(parsed->path)];
+	char *query;
+	int scanned;
+
+	if ((request == NULL) || (parsed == NULL)) {
+		return -EINVAL;
+	}
+
+	scanned = sscanf(request, "%7s %191s", method, target);
+	if (scanned != 2) {
+		return -EINVAL;
+	}
+
+	if (strcmp(method, "GET") == 0) {
+		parsed->head_only = false;
+	} else if (strcmp(method, "HEAD") == 0) {
+		parsed->head_only = true;
+	} else {
+		return -ENOTSUP;
+	}
+
+	query = strchr(target, '?');
+	if (query != NULL) {
+		*query = '\0';
+	}
+
+	if ((target[0] != '/') || (strstr(target, "..") != NULL) ||
+	    (strchr(target, '\\') != NULL)) {
+		return -EINVAL;
+	}
+
+	(void)snprintk(parsed->path, sizeof(parsed->path), "%s", target);
+	return 0;
+}
+
+static bool web_status_is_root_path(const char *path)
+{
+	return (strcmp(path, "/") == 0) || (strcmp(path, "/index.html") == 0);
+}
+
+static bool web_status_is_probe_path(const char *path)
+{
+	static const char *const probe_paths[] = {
+		"/generate_204",
+		"/gen_204",
+		"/hotspot-detect.html",
+		"/canonical.html",
+		"/success.txt",
+		"/ncsi.txt",
+		"/connecttest.txt",
+		"/redirect",
+		"/fwlink",
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(probe_paths); i++) {
+		if (strcmp(path, probe_paths[i]) == 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static const char *web_status_content_type_for_path(const char *path)
+{
+	const char *ext = strrchr(path, '.');
+
+	if (ext == NULL) {
+		return "application/octet-stream";
+	}
+
+	if ((strcmp(ext, ".html") == 0) || (strcmp(ext, ".htm") == 0)) {
+		return "text/html; charset=utf-8";
+	}
+	if (strcmp(ext, ".css") == 0) {
+		return "text/css; charset=utf-8";
+	}
+	if (strcmp(ext, ".js") == 0) {
+		return "application/javascript; charset=utf-8";
+	}
+	if (strcmp(ext, ".json") == 0) {
+		return "application/json; charset=utf-8";
+	}
+	if (strcmp(ext, ".svg") == 0) {
+		return "image/svg+xml";
+	}
+	if (strcmp(ext, ".png") == 0) {
+		return "image/png";
+	}
+	if ((strcmp(ext, ".jpg") == 0) || (strcmp(ext, ".jpeg") == 0)) {
+		return "image/jpeg";
+	}
+	if (strcmp(ext, ".ico") == 0) {
+		return "image/x-icon";
+	}
+
+	return "application/octet-stream";
+}
+
+static int web_status_build_redirect_location(char *buf, size_t len)
+{
+	if (CONFIG_POWER_LOGGER_WEB_STATUS_PORT == 80) {
+		return snprintk(buf, len, "Location: http://%s/\r\n",
+				CONFIG_POWER_LOGGER_WIFI_AP_IP_ADDRESS);
+	}
+
+	return snprintk(buf, len, "Location: http://%s:%d/\r\n",
+			CONFIG_POWER_LOGGER_WIFI_AP_IP_ADDRESS,
+			CONFIG_POWER_LOGGER_WEB_STATUS_PORT);
+}
+
+static int web_status_send_redirect(int client_fd, bool head_only)
+{
+	static const char body[] =
+		"<!doctype html><html><body>"
+		"<a href=\"/\">Open dashboard</a>"
+		"</body></html>\n";
+	char location[128];
+	int ret;
+
+	ret = web_status_build_redirect_location(location, sizeof(location));
+	if ((ret <= 0) || ((size_t)ret >= sizeof(location))) {
+		return -ENOMEM;
+	}
+
+	return web_status_send_body_response(client_fd, "HTTP/1.1 302 Found",
+					     "text/html; charset=utf-8",
+					     body, sizeof(body) - 1U, head_only,
+					     location);
+}
+
+static int web_status_send_status_json(int client_fd, bool head_only)
+{
+	char body[256];
+	int body_len;
+
+	body_len = web_status_build_json(body, sizeof(body));
+	if ((body_len <= 0) || ((size_t)body_len >= sizeof(body))) {
+		return -ENOMEM;
+	}
+
+	return web_status_send_body_response(client_fd, "HTTP/1.1 200 OK",
+					     "application/json; charset=utf-8",
+					     body, (size_t)body_len, head_only, NULL);
+}
+
+static int web_status_send_fallback_page(int client_fd, bool head_only)
+{
+	return web_status_send_body_response(client_fd, "HTTP/1.1 200 OK",
+					     "text/html; charset=utf-8",
+					     web_status_fallback_page,
+					     sizeof(web_status_fallback_page) - 1U,
+					     head_only, NULL);
+}
+
+static int web_status_build_fs_path(const char *path, char *buf, size_t len)
+{
+#if !IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
+	ARG_UNUSED(path);
+	ARG_UNUSED(buf);
+	ARG_UNUSED(len);
+	return -ENOTSUP;
+#else
+	int ret;
+
+	if ((path == NULL) || (buf == NULL)) {
+		return -EINVAL;
+	}
+
+	if (web_status_is_root_path(path)) {
+		ret = snprintk(buf, len, "%s/index.html",
+			       CONFIG_POWER_LOGGER_WEB_STATUS_FS_ROOT);
+	} else if (path[strlen(path) - 1U] == '/') {
+		ret = snprintk(buf, len, "%s%sindex.html",
+			       CONFIG_POWER_LOGGER_WEB_STATUS_FS_ROOT, path);
+	} else {
+		ret = snprintk(buf, len, "%s%s",
+			       CONFIG_POWER_LOGGER_WEB_STATUS_FS_ROOT, path);
+	}
+
+	if ((ret <= 0) || ((size_t)ret >= len)) {
+		return -ENOMEM;
+	}
+
+	return 0;
+#endif
+}
+
+static int web_status_try_serve_sd_asset(int client_fd, const char *path, bool head_only)
+{
+#if !IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
+	ARG_UNUSED(client_fd);
+	ARG_UNUSED(path);
+	ARG_UNUSED(head_only);
+	return -ENOTSUP;
+#else
+	struct fs_dirent entry;
+	struct fs_file_t file;
+	char fs_path[256];
+	char buf[512];
+	const char *content_type;
+	int ret;
+
+	ret = web_status_build_fs_path(path, fs_path, sizeof(fs_path));
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = storage_fs_stat(fs_path, &entry);
+	if (ret < 0) {
+		return ret;
+	}
+
+	if (entry.type != FS_DIR_ENTRY_FILE) {
+		return -ENOENT;
+	}
+
+	ret = storage_fs_open(&file, fs_path, FS_O_READ);
+	if (ret < 0) {
+		return ret;
+	}
+
+	content_type = web_status_content_type_for_path(fs_path);
+	ret = web_status_send_headers(client_fd, "HTTP/1.1 200 OK",
+				      content_type, entry.size, NULL);
+	if (ret < 0 || head_only) {
+		(void)storage_fs_close(&file);
+		return ret;
+	}
+
+	while (true) {
+		ssize_t read_len = fs_read(&file, buf, sizeof(buf));
+
+		if (read_len < 0) {
+			storage_fs_note_error((int)read_len);
+			(void)storage_fs_close(&file);
+			return (int)read_len;
+		}
+
+		if (read_len == 0) {
+			break;
+		}
+
+		ret = web_status_send_all(client_fd, buf, (size_t)read_len);
+		if (ret < 0) {
+			(void)storage_fs_close(&file);
+			return ret;
+		}
+	}
+
+	ret = storage_fs_close(&file);
+	return ret;
+#endif
+}
+
 static int web_status_handle_client(int client_fd)
 {
-	static const char html_body[] =
-		"<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
-		"<title>Generic Data Logger</title></head><body>"
-		"<h1>Generic Data Logger</h1><pre id=\"status\">waiting...</pre>"
-		"<script>"
-		"async function update(){"
-		"const r=await fetch('/status.json');"
-		"document.getElementById('status').textContent=await r.text();"
-		"}"
-		"update();setInterval(update,1000);"
-		"</script></body></html>\n";
-	char request[256];
-	char response[512];
+	char request[1024];
+	struct web_request parsed;
 	int ret;
 	ssize_t received;
-	bool wants_json = false;
 
 	received = zsock_recv(client_fd, request, sizeof(request) - 1, 0);
 	if (received < 0) {
 		return -errno;
 	}
+	if (received == 0) {
+		return -ECONNRESET;
+	}
 
 	request[received] = '\0';
-	if (strncmp(request, "GET /status.json", 16) == 0) {
-		wants_json = true;
+
+	ret = web_status_parse_request(request, &parsed);
+	if (ret == -ENOTSUP) {
+		static const char body[] = "Method Not Allowed\n";
+
+		return web_status_send_body_response(client_fd,
+						     "HTTP/1.1 405 Method Not Allowed",
+						     "text/plain; charset=utf-8",
+						     body, sizeof(body) - 1U, false, NULL);
 	}
-
-	if (wants_json) {
-		char body[256];
-		int body_len = web_status_build_json(body, sizeof(body));
-
-		if ((body_len <= 0) || ((size_t)body_len >= sizeof(body))) {
-			return -ENOMEM;
-		}
-
-		ret = snprintk(response, sizeof(response),
-			       "HTTP/1.1 200 OK\r\n"
-			       "Content-Type: application/json\r\n"
-			       "Connection: close\r\n"
-			       "Content-Length: %d\r\n\r\n",
-			       body_len);
-		if ((ret <= 0) || ((size_t)ret >= sizeof(response))) {
-			return -ENOMEM;
-		}
-
-		ret = web_status_send_all(client_fd, response, (size_t)ret);
-		if (ret < 0) {
-			return ret;
-		}
-
-		return web_status_send_all(client_fd, body, (size_t)body_len);
-	}
-
-	ret = snprintk(response, sizeof(response),
-		       "HTTP/1.1 200 OK\r\n"
-		       "Content-Type: text/html; charset=utf-8\r\n"
-		       "Connection: close\r\n"
-		       "Content-Length: %u\r\n\r\n",
-		       (unsigned int)(sizeof(html_body) - 1U));
-	if ((ret <= 0) || ((size_t)ret >= sizeof(response))) {
-		return -ENOMEM;
-	}
-
-	ret = web_status_send_all(client_fd, response, (size_t)ret);
 	if (ret < 0) {
-		return ret;
+		return web_status_send_redirect(client_fd, false);
 	}
 
-	return web_status_send_all(client_fd, html_body, sizeof(html_body) - 1U);
+	if ((strcmp(parsed.path, "/status.json") == 0) ||
+	    (strcmp(parsed.path, "/api/status") == 0)) {
+		return web_status_send_status_json(client_fd, parsed.head_only);
+	}
+
+	if (web_status_is_probe_path(parsed.path)) {
+		return web_status_send_redirect(client_fd, parsed.head_only);
+	}
+
+	ret = web_status_try_serve_sd_asset(client_fd, parsed.path, parsed.head_only);
+	if (ret == 0) {
+		return 0;
+	}
+
+	if (web_status_is_root_path(parsed.path)) {
+		return web_status_send_fallback_page(client_fd, parsed.head_only);
+	}
+
+	return web_status_send_redirect(client_fd, parsed.head_only);
 }
 
 static void web_status_thread_entry(void *arg1, void *arg2, void *arg3)
@@ -183,10 +465,6 @@ static void web_status_thread_entry(void *arg1, void *arg2, void *arg3)
 		int client_fd;
 		int ret;
 		int opt = 1;
-
-#if defined(CONFIG_POWER_LOGGER_SD_CSV)
-		web_status_wait_for_storage_startup();
-#endif
 
 		ret = wifi_ap_start();
 		if (ret < 0) {
@@ -250,7 +528,23 @@ static void web_status_thread_entry(void *arg1, void *arg2, void *arg3)
 
 int web_status_init(void)
 {
+	int ret;
+
 	k_mutex_init(&web_status_lock);
+
+#if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
+	ret = storage_fs_init();
+	if (ret < 0) {
+		return ret;
+	}
+#endif
+
+#if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_CAPTIVE_DNS)
+	ret = captive_dns_init();
+	if (ret < 0) {
+		return ret;
+	}
+#endif
 
 	if (!web_status_started) {
 		k_thread_create(&web_status_thread_data, web_status_thread_stack,
