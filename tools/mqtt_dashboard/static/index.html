@@ -1,0 +1,780 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Power Logger Dashboard</title>
+  <style>
+    :root {
+      --bg-top: #f7f2e7;
+      --bg-bottom: #eadfca;
+      --surface: rgba(255, 251, 243, 0.92);
+      --surface-strong: #f5ecdc;
+      --surface-soft: #efe4cf;
+      --ink: #1d1a15;
+      --muted: #706555;
+      --line: #d8ccb7;
+      --accent: #0f766e;
+      --accent-soft: rgba(15, 118, 110, 0.12);
+      --copper: #b66a1e;
+      --copper-soft: rgba(182, 106, 30, 0.12);
+      --danger: #b4452f;
+      --shadow: 0 18px 42px rgba(64, 44, 17, 0.1);
+      --sans: "IBM Plex Sans", "Avenir Next", "Segoe UI", sans-serif;
+      --mono: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      font-family: var(--sans);
+      background:
+        radial-gradient(circle at top left, rgba(255, 255, 255, 0.9) 0, rgba(255, 255, 255, 0.22) 23%, transparent 46%),
+        linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+    }
+
+    .shell {
+      width: min(1240px, calc(100vw - 28px));
+      margin: 0 auto;
+      padding: 28px 0 40px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2rem, 4.2vw, 3.3rem);
+      letter-spacing: -0.05em;
+    }
+
+    .subtitle {
+      max-width: 52rem;
+      color: var(--muted);
+      line-height: 1.45;
+      margin-top: 8px;
+    }
+
+    .status-pill {
+      padding: 11px 15px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: rgba(255, 252, 246, 0.92);
+      box-shadow: var(--shadow);
+      font-family: var(--mono);
+      font-size: 0.9rem;
+      white-space: nowrap;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.8fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    .stack {
+      display: grid;
+      gap: 18px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid rgba(216, 204, 183, 0.88);
+      border-radius: 22px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      backdrop-filter: blur(8px);
+    }
+
+    .panel-body {
+      padding: 18px;
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .panel h2 {
+      margin: 0;
+      font-size: 0.94rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .eyebrow {
+      color: var(--muted);
+      font-size: 0.84rem;
+      font-family: var(--mono);
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .stat {
+      min-height: 120px;
+      padding: 15px;
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(255, 251, 243, 0.95) 0%, var(--surface-soft) 100%);
+      border: 1px solid rgba(29, 26, 21, 0.05);
+    }
+
+    .stat--accent {
+      background: linear-gradient(180deg, rgba(235, 249, 247, 0.95) 0%, rgba(214, 238, 235, 0.92) 100%);
+      border-color: rgba(15, 118, 110, 0.16);
+    }
+
+    .stat--copper {
+      background: linear-gradient(180deg, rgba(255, 246, 238, 0.95) 0%, rgba(247, 227, 208, 0.92) 100%);
+      border-color: rgba(182, 106, 30, 0.18);
+    }
+
+    .stat-label {
+      margin-bottom: 8px;
+      font-size: 0.78rem;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .stat-value {
+      font-size: clamp(1.35rem, 2.3vw, 2.3rem);
+      line-height: 1;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+    }
+
+    .stat-unit {
+      margin-left: 6px;
+      font-size: 0.95rem;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-weight: 500;
+    }
+
+    .stat-hint {
+      margin-top: 10px;
+      font-size: 0.84rem;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    .chart-panel {
+      padding-top: 0;
+    }
+
+    .chart-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .metric-button {
+      border: 1px solid var(--line);
+      background: rgba(255, 251, 243, 0.88);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 8px 12px;
+      font: inherit;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+    }
+
+    .metric-button:hover {
+      transform: translateY(-1px);
+    }
+
+    .metric-button.active {
+      color: var(--ink);
+      border-color: rgba(15, 118, 110, 0.35);
+      background: rgba(215, 239, 232, 0.92);
+    }
+
+    .chart-frame {
+      border-top: 1px solid rgba(216, 204, 183, 0.75);
+      background: linear-gradient(180deg, rgba(248, 241, 228, 0.72) 0%, rgba(255, 251, 243, 0.88) 100%);
+      padding: 14px 18px 18px;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 280px;
+      border-radius: 18px;
+      background:
+        radial-gradient(circle at top right, rgba(255, 255, 255, 0.6) 0, transparent 38%),
+        linear-gradient(180deg, rgba(255, 250, 242, 0.95) 0%, rgba(246, 239, 225, 0.95) 100%);
+    }
+
+    .chart-caption {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.84rem;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border-top: 1px solid rgba(216, 204, 183, 0.75);
+    }
+
+    table {
+      width: 100%;
+      min-width: 980px;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 0.9rem;
+    }
+
+    thead {
+      background: var(--surface-strong);
+    }
+
+    th, td {
+      text-align: left;
+      padding: 11px 14px;
+      white-space: nowrap;
+    }
+
+    tbody tr:nth-child(odd) {
+      background: rgba(0, 0, 0, 0.024);
+    }
+
+    tbody tr:hover {
+      background: rgba(215, 239, 232, 0.68);
+    }
+
+    .meta-list {
+      display: grid;
+      gap: 11px;
+    }
+
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 11px;
+      border-bottom: 1px dashed rgba(216, 204, 183, 0.9);
+      font-family: var(--mono);
+      font-size: 0.92rem;
+    }
+
+    .meta-row:last-child {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+
+    .meta-key {
+      color: var(--muted);
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    .warn {
+      color: var(--danger);
+      font-weight: 700;
+    }
+
+    .mono {
+      font-family: var(--mono);
+    }
+
+    @media (max-width: 1020px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 760px) {
+      header {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 560px) {
+      .shell {
+        width: min(100vw - 18px, 100%);
+        padding-top: 18px;
+      }
+
+      .panel-body,
+      .chart-frame {
+        padding-left: 14px;
+        padding-right: 14px;
+      }
+
+      .stats-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .meta-row,
+      .chart-caption,
+      .panel-head {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div>
+        <h1>Power Logger Dashboard</h1>
+        <div class="subtitle">
+          Host-side broker and live telemetry view for the Generic Data Logger firmware.
+          The UI is wired to the project’s MQTT sample payload, with voltage, current, power,
+          integrated energy, and raw ADC millivolt channels.
+        </div>
+      </div>
+      <div class="status-pill" id="connection-pill">Waiting for MQTT samples</div>
+    </header>
+
+    <div class="layout">
+      <main class="stack">
+        <section class="panel">
+          <div class="panel-body">
+            <div class="panel-head">
+              <h2>Live Telemetry</h2>
+              <div class="eyebrow" id="latest-received">no samples yet</div>
+            </div>
+
+            <div class="stats-grid">
+              <article class="stat stat--accent">
+                <div class="stat-label">Voltage</div>
+                <div><span class="stat-value" id="voltage-v">--</span><span class="stat-unit">V</span></div>
+                <div class="stat-hint" id="raw-voltage-hint">raw voltage -- mV</div>
+              </article>
+              <article class="stat">
+                <div class="stat-label">Current</div>
+                <div><span class="stat-value" id="current-a">--</span><span class="stat-unit">A</span></div>
+                <div class="stat-hint" id="raw-current-hint">raw current -- mV</div>
+              </article>
+              <article class="stat stat--copper">
+                <div class="stat-label">Power</div>
+                <div><span class="stat-value" id="power-w">--</span><span class="stat-unit">W</span></div>
+                <div class="stat-hint" id="device-time">device t=-- ms</div>
+              </article>
+              <article class="stat">
+                <div class="stat-label">Charge</div>
+                <div><span class="stat-value" id="mah">--</span><span class="stat-unit">mAh</span></div>
+                <div class="stat-hint">integrated current draw</div>
+              </article>
+              <article class="stat">
+                <div class="stat-label">Energy</div>
+                <div><span class="stat-value" id="wh">--</span><span class="stat-unit">Wh</span></div>
+                <div class="stat-hint">integrated power draw</div>
+              </article>
+              <article class="stat">
+                <div class="stat-label">Publishes</div>
+                <div><span class="stat-value" id="publish-count">0</span><span class="stat-unit">pkts</span></div>
+                <div class="stat-hint" id="last-topic-hint">topic --</div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel chart-panel">
+          <div class="panel-body">
+            <div class="panel-head">
+              <h2>Metric History</h2>
+              <div class="chart-toolbar" id="metric-toolbar"></div>
+            </div>
+          </div>
+          <div class="chart-frame">
+            <canvas id="history-chart" width="1000" height="280"></canvas>
+            <div class="chart-caption">
+              <span id="chart-caption-left">Waiting for samples</span>
+              <span id="chart-caption-right">200-sample rolling window</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-body">
+            <div class="panel-head">
+              <h2>Recent Samples</h2>
+              <div class="eyebrow">latest 25 publishes</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Received</th>
+                  <th>Device ms</th>
+                  <th>Voltage V</th>
+                  <th>Current A</th>
+                  <th>Power W</th>
+                  <th>mAh</th>
+                  <th>Wh</th>
+                  <th>Raw I mV</th>
+                  <th>Raw V mV</th>
+                </tr>
+              </thead>
+              <tbody id="samples-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <aside class="stack">
+        <section class="panel">
+          <div class="panel-body">
+            <div class="panel-head">
+              <h2>Broker Status</h2>
+              <div class="eyebrow mono">local transport</div>
+            </div>
+            <div class="meta-list">
+              <div class="meta-row"><span class="meta-key">HTTP</span><span id="http-bind">--</span></div>
+              <div class="meta-row"><span class="meta-key">MQTT</span><span id="mqtt-bind">--</span></div>
+              <div class="meta-row"><span class="meta-key">Connected Clients</span><span id="connected-clients">0</span></div>
+              <div class="meta-row"><span class="meta-key">Last Client</span><span id="status-client">--</span></div>
+              <div class="meta-row"><span class="meta-key">Started</span><span id="started-at">--</span></div>
+              <div class="meta-row"><span class="meta-key">Last Error</span><span id="last-error" class="muted">none</span></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-body">
+            <div class="panel-head">
+              <h2>Latest Packet</h2>
+              <div class="eyebrow mono">decoded JSON</div>
+            </div>
+            <div class="meta-list">
+              <div class="meta-row"><span class="meta-key">Topic</span><span id="sample-topic">--</span></div>
+              <div class="meta-row"><span class="meta-key">Client</span><span id="sample-client">--</span></div>
+              <div class="meta-row"><span class="meta-key">Received At</span><span id="sample-received-at">--</span></div>
+              <div class="meta-row"><span class="meta-key">Device Time</span><span id="sample-device-time">--</span></div>
+              <div class="meta-row"><span class="meta-key">Raw Current</span><span id="sample-raw-current">--</span></div>
+              <div class="meta-row"><span class="meta-key">Raw Voltage</span><span id="sample-raw-voltage">--</span></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      samples: [],
+      status: {},
+      activeMetric: "power_w"
+    };
+
+    const metricDefinitions = {
+      power_w: { label: "Power", unit: "W", decimals: 3, color: "#0f766e", fill: "rgba(15, 118, 110, 0.22)" },
+      voltage_v: { label: "Voltage", unit: "V", decimals: 3, color: "#b66a1e", fill: "rgba(182, 106, 30, 0.18)" },
+      current_a: { label: "Current", unit: "A", decimals: 3, color: "#b4452f", fill: "rgba(180, 69, 47, 0.18)" },
+      mah: { label: "Charge", unit: "mAh", decimals: 3, color: "#265d97", fill: "rgba(38, 93, 151, 0.18)" },
+      wh: { label: "Energy", unit: "Wh", decimals: 3, color: "#5a7d2b", fill: "rgba(90, 125, 43, 0.18)" },
+      raw_current_mv: { label: "Raw Current", unit: "mV", decimals: 0, color: "#6b4c94", fill: "rgba(107, 76, 148, 0.16)" },
+      raw_voltage_mv: { label: "Raw Voltage", unit: "mV", decimals: 0, color: "#4b5563", fill: "rgba(75, 85, 99, 0.16)" }
+    };
+
+    const chart = document.getElementById("history-chart");
+    const ctx = chart.getContext("2d");
+
+    function setText(id, value, fallback = "--") {
+      document.getElementById(id).textContent = value ?? fallback;
+    }
+
+    function toFiniteNumber(value) {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        return value;
+      }
+
+      if (typeof value === "string" && value.trim() !== "") {
+        const parsed = Number(value);
+        if (Number.isFinite(parsed)) {
+          return parsed;
+        }
+      }
+
+      return null;
+    }
+
+    function fmtNumber(value, decimals = 3, fallback = "--") {
+      const number = toFiniteNumber(value);
+      return number === null ? fallback : number.toFixed(decimals);
+    }
+
+    function fmtMetric(metricKey, value, fallback = "--") {
+      const metric = metricDefinitions[metricKey];
+      return fmtNumber(value, metric.decimals, fallback);
+    }
+
+    function fmtTime(value) {
+      if (!value) {
+        return "--";
+      }
+
+      const date = new Date(value);
+      if (Number.isNaN(date.valueOf())) {
+        return value;
+      }
+
+      return date.toLocaleTimeString();
+    }
+
+    function fmtTimestamp(value) {
+      if (!value) {
+        return "--";
+      }
+
+      const date = new Date(value);
+      if (Number.isNaN(date.valueOf())) {
+        return value;
+      }
+
+      return `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
+    }
+
+    function renderMetricToolbar() {
+      const toolbar = document.getElementById("metric-toolbar");
+      toolbar.innerHTML = Object.entries(metricDefinitions).map(([key, metric]) => `
+        <button
+          type="button"
+          class="metric-button${state.activeMetric === key ? " active" : ""}"
+          data-metric="${key}"
+        >${metric.label}</button>
+      `).join("");
+
+      for (const button of toolbar.querySelectorAll("[data-metric]")) {
+        button.addEventListener("click", () => {
+          state.activeMetric = button.getAttribute("data-metric");
+          renderMetricToolbar();
+          renderChart();
+        });
+      }
+    }
+
+    function renderStatus() {
+      const status = state.status || {};
+      setText("http-bind", `http://${status.http_bind}:${status.http_port}`);
+      setText("mqtt-bind", `${status.mqtt_bind}:${status.mqtt_port}`);
+      setText("connected-clients", status.connected_clients ?? 0, "0");
+      setText("status-client", status.last_client_id);
+      setText("publish-count", status.publish_count ?? 0, "0");
+      setText("started-at", fmtTimestamp(status.started_at));
+
+      const errorNode = document.getElementById("last-error");
+      const lastError = status.last_error;
+      errorNode.textContent = lastError || "none";
+      errorNode.className = lastError ? "warn" : "muted";
+    }
+
+    function renderLatest() {
+      const sample = state.samples[state.samples.length - 1];
+      if (!sample) {
+        return;
+      }
+
+      setText("voltage-v", fmtMetric("voltage_v", sample.voltage_v));
+      setText("current-a", fmtMetric("current_a", sample.current_a));
+      setText("power-w", fmtMetric("power_w", sample.power_w));
+      setText("mah", fmtMetric("mah", sample.mah));
+      setText("wh", fmtMetric("wh", sample.wh));
+      setText("latest-received", `host ${fmtTimestamp(sample.received_at)}`);
+      setText("raw-voltage-hint", `raw voltage ${fmtMetric("raw_voltage_mv", sample.raw_voltage_mv)} mV`);
+      setText("raw-current-hint", `raw current ${fmtMetric("raw_current_mv", sample.raw_current_mv)} mV`);
+      setText("device-time", `device t=${fmtNumber(sample.time_ms, 0)} ms`);
+      setText("last-topic-hint", `topic ${sample.topic ?? "--"}`);
+
+      setText("sample-topic", sample.topic);
+      setText("sample-client", sample.client_id);
+      setText("sample-received-at", fmtTimestamp(sample.received_at));
+      setText("sample-device-time", `${fmtNumber(sample.time_ms, 0)} ms`);
+      setText("sample-raw-current", `${fmtMetric("raw_current_mv", sample.raw_current_mv)} mV`);
+      setText("sample-raw-voltage", `${fmtMetric("raw_voltage_mv", sample.raw_voltage_mv)} mV`);
+
+      const pill = document.getElementById("connection-pill");
+      pill.textContent = `live · ${fmtMetric("power_w", sample.power_w)} W · ${fmtMetric("voltage_v", sample.voltage_v)} V`;
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("samples-body");
+      tbody.innerHTML = state.samples.slice(-25).reverse().map((sample) => `
+        <tr>
+          <td>${fmtTime(sample.received_at)}</td>
+          <td>${fmtNumber(sample.time_ms, 0)}</td>
+          <td>${fmtMetric("voltage_v", sample.voltage_v)}</td>
+          <td>${fmtMetric("current_a", sample.current_a)}</td>
+          <td>${fmtMetric("power_w", sample.power_w)}</td>
+          <td>${fmtMetric("mah", sample.mah)}</td>
+          <td>${fmtMetric("wh", sample.wh)}</td>
+          <td>${fmtMetric("raw_current_mv", sample.raw_current_mv)}</td>
+          <td>${fmtMetric("raw_voltage_mv", sample.raw_voltage_mv)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderChart() {
+      const metric = metricDefinitions[state.activeMetric];
+      const points = state.samples
+        .map((sample) => ({
+          value: toFiniteNumber(sample[state.activeMetric]),
+          deviceTime: toFiniteNumber(sample.time_ms)
+        }))
+        .filter((point) => point.value !== null)
+        .slice(-120);
+
+      ctx.clearRect(0, 0, chart.width, chart.height);
+
+      ctx.fillStyle = "#fbf6ec";
+      ctx.fillRect(0, 0, chart.width, chart.height);
+
+      if (points.length === 0) {
+        ctx.fillStyle = "#706555";
+        ctx.font = "16px IBM Plex Mono, monospace";
+        ctx.fillText("Waiting for compatible MQTT samples", 24, 40);
+        setText("chart-caption-left", "Waiting for samples");
+        setText("chart-caption-right", `${metric.label} · ${metric.unit}`);
+        return;
+      }
+
+      const values = points.map((point) => point.value);
+      const rawMin = Math.min(...values);
+      const rawMax = Math.max(...values);
+      const padding = Math.max((rawMax - rawMin) * 0.08, rawMax === rawMin ? Math.abs(rawMax) * 0.08 || 1 : 0);
+      const min = rawMin - padding;
+      const max = rawMax + padding;
+      const span = Math.max(max - min, 1e-6);
+      const leftPad = 20;
+      const rightPad = 16;
+      const topPad = 12;
+      const bottomPad = 22;
+      const plotWidth = chart.width - leftPad - rightPad;
+      const plotHeight = chart.height - topPad - bottomPad;
+      const xStep = points.length > 1 ? plotWidth / (points.length - 1) : 0;
+
+      ctx.strokeStyle = "#d8ccb7";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 6]);
+      for (let i = 0; i < 5; i += 1) {
+        const y = topPad + (plotHeight * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(leftPad, y);
+        ctx.lineTo(chart.width - rightPad, y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      points.forEach((point, index) => {
+        const x = leftPad + index * xStep;
+        const y = topPad + plotHeight - ((point.value - min) / span) * plotHeight;
+        if (index === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = metric.color;
+      ctx.stroke();
+
+      const gradient = ctx.createLinearGradient(0, topPad, 0, chart.height - bottomPad);
+      gradient.addColorStop(0, metric.fill);
+      gradient.addColorStop(1, "rgba(255, 255, 255, 0)");
+
+      ctx.lineTo(leftPad + (points.length - 1) * xStep, chart.height - bottomPad);
+      ctx.lineTo(leftPad, chart.height - bottomPad);
+      ctx.closePath();
+      ctx.fillStyle = gradient;
+      ctx.fill();
+
+      ctx.fillStyle = "#706555";
+      ctx.font = "13px IBM Plex Mono, monospace";
+      ctx.fillText(`max ${fmtMetric(state.activeMetric, rawMax)} ${metric.unit}`, leftPad, 18);
+      ctx.fillText(`min ${fmtMetric(state.activeMetric, rawMin)} ${metric.unit}`, leftPad, chart.height - 6);
+
+      const latest = points[points.length - 1];
+      const latestDeviceTime = latest.deviceTime === null ? "--" : `${latest.deviceTime.toFixed(0)} ms`;
+      setText(
+        "chart-caption-left",
+        `${metric.label}: latest ${fmtMetric(state.activeMetric, latest.value)} ${metric.unit}`
+      );
+      setText("chart-caption-right", `device t=${latestDeviceTime}`);
+    }
+
+    function renderAll() {
+      renderStatus();
+      renderLatest();
+      renderTable();
+      renderMetricToolbar();
+      renderChart();
+    }
+
+    async function loadInitialState() {
+      const response = await fetch("/api/state", { cache: "no-store" });
+      const snapshot = await response.json();
+      state.status = snapshot.status || {};
+      state.samples = snapshot.samples || [];
+      renderAll();
+    }
+
+    function connectEvents() {
+      const source = new EventSource("/events");
+
+      source.addEventListener("snapshot", (event) => {
+        const snapshot = JSON.parse(event.data);
+        state.status = snapshot.status || {};
+        state.samples = snapshot.samples || [];
+        renderAll();
+      });
+
+      source.addEventListener("status", (event) => {
+        state.status = JSON.parse(event.data);
+        renderStatus();
+      });
+
+      source.addEventListener("sample", (event) => {
+        const sample = JSON.parse(event.data);
+        state.samples.push(sample);
+        if (state.samples.length > 200) {
+          state.samples.shift();
+        }
+        renderAll();
+      });
+
+      source.onerror = () => {
+        document.getElementById("connection-pill").textContent = "reconnecting to event stream...";
+      };
+    }
+
+    renderMetricToolbar();
+    loadInitialState().then(connectEvents);
+  </script>
+</body>
+</html>
