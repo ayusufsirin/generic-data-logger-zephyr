@@ -117,6 +117,8 @@ EXTRA_CONF_FILE='configs/real_adc.conf;configs/uart_status.conf;configs/sd_csv.c
 ./scripts/build.sh
 ```
 
+That bench mode prints periodic `power_logger_uart_sink: status:` lines with the latest voltage, current, power, and raw ADC readings.
+
 The activity LED pulse width defaults to 20 ms and follows the same sample cadence as `CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS`.
 
 ## Flash
@@ -152,7 +154,7 @@ ESP_DEVICE=/dev/ttyUSB0 ./scripts/monitor.sh
 Expected output depends on build mode:
 
 - production build: web, SD, and MQTT activity; little or no UART output
-- bench UART status build: periodic `power_logger_uart_sink: status:` lines
+- bench UART status build: periodic `power_logger_uart_sink: status:` lines with the latest `V=...` and `I=...` levels
 
 ## Wiring
 

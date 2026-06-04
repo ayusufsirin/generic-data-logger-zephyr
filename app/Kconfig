@@ -99,7 +99,8 @@ config POWER_LOGGER_UART_SINK
     default n
     help
       Intended for bench and bring-up use. This mode prints periodic sink
-      health summaries instead of every sample.
+      health summaries together with the latest voltage, current, power,
+      and raw ADC levels instead of every sample.
 
 config POWER_LOGGER_UART_STATUS_PERIOD_MS
     int "UART status print period in milliseconds"
