@@ -25,6 +25,7 @@ The firmware uses a single default production build:
 - ESP32 AP mode
 - MQTT telemetry
 - local web status endpoint
+- one `led0` pulse per recorded sample when the board exposes a user LED
 
 Bench-only UART status output is available as an optional extra config fragment.
 
@@ -116,6 +117,8 @@ EXTRA_CONF_FILE='configs/real_adc.conf;configs/uart_status.conf;configs/sd_csv.c
 ./scripts/build.sh
 ```
 
+The activity LED pulse width defaults to 20 ms and follows the same sample cadence as `CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS`.
+
 ## Flash
 
 Classic ESP32 DevKit boards usually appear as `/dev/ttyUSB0` or `/dev/ttyUSB1` because they use a USB-to-UART bridge.
@@ -197,3 +200,4 @@ Implemented:
 - MQTT telemetry
 - local web status endpoint
 - optional bench-only UART status sink
+- optional per-sample `led0` activity pulse

@@ -6,6 +6,7 @@ project(generic_data_logger)
 target_include_directories(app PRIVATE include)
 
 target_sources(app PRIVATE
+  src/activity_led.c
   src/main.c
   src/sampler.c
   src/sample_dispatcher.c

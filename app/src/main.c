@@ -1,3 +1,4 @@
+#include "activity_led.h"
 #include "sampler.h"
 #include "sample_dispatcher.h"
 
@@ -29,6 +30,7 @@ static void sampler_thread_entry(void *arg1, void *arg2, void *arg3)
 			LOG_ERR("sample_once failed: %d", ret);
 		} else {
 			(void)sample_dispatcher_dispatch(&sample);
+			activity_led_pulse();
 		}
 
 		k_msleep(CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS);
@@ -65,6 +67,11 @@ int main(void)
 	if (ret < 0) {
 		LOG_ERR("sample_dispatcher_init failed: %d", ret);
 		return 0;
+	}
+
+	ret = activity_led_init();
+	if (ret < 0) {
+		LOG_WRN("activity_led_init failed: %d", ret);
 	}
 
 	k_thread_create(&sampler_thread_data, sampler_thread_stack,
