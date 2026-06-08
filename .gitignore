@@ -2,7 +2,9 @@
 .west/
 zephyr/
 modules/
-tools/
+tools/*
+!tools/mqtt_dashboard/
+!tools/mqtt_dashboard/**
 bootloader/
 
 # Zephyr build outputs

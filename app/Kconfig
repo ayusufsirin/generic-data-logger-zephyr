@@ -30,6 +30,23 @@ config POWER_LOGGER_SAMPLE_PERIOD_MS
     help
       Sampling period for the main logger loop. 100 ms means 10 Hz.
 
+config POWER_LOGGER_ACTIVITY_LED
+    bool "Pulse led0 on each recorded sample"
+    default y
+    depends on GPIO
+    help
+      Pulse the board's led0 alias once per successful sample dispatch. On
+      boards without a led0 alias this becomes a no-op.
+
+config POWER_LOGGER_ACTIVITY_LED_PULSE_MS
+    int "Activity LED pulse width in milliseconds"
+    default 20
+    range 1 1000
+    depends on POWER_LOGGER_ACTIVITY_LED
+    help
+      Width of each LED pulse. The effective pulse width is capped at the
+      configured sample period.
+
 config POWER_LOGGER_ENABLE_ZERO_CALIBRATION
     bool "Run current sensor zero calibration at boot"
     default y
@@ -82,7 +99,8 @@ config POWER_LOGGER_UART_SINK
     default n
     help
       Intended for bench and bring-up use. This mode prints periodic sink
-      health summaries instead of every sample.
+      health summaries together with the latest voltage, current, power,
+      and raw ADC levels instead of every sample.
 
 config POWER_LOGGER_UART_STATUS_PERIOD_MS
     int "UART status print period in milliseconds"

@@ -1,5 +1,6 @@
 #include "uart_sink.h"
 
+#include "format_utils.h"
 #include "mqtt_sink.h"
 #include "storage_sink.h"
 
@@ -53,9 +54,22 @@ static void uart_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 			continue;
 		}
 
-		LOG_INF("status: samples=%lu last_t=%llu sd=%s written=%lu sd_drops=%lu sd_err=%d mqtt=%s published=%lu mqtt_drops=%lu mqtt_err=%d",
+		char voltage_v[24];
+		char current_a[24];
+		char power_w[24];
+
+		format_float_3(voltage_v, sizeof(voltage_v), uart_sink_latest_sample.voltage_v);
+		format_float_3(current_a, sizeof(current_a), uart_sink_latest_sample.current_a);
+		format_float_3(power_w, sizeof(power_w), uart_sink_latest_sample.power_w);
+
+		LOG_INF("status: samples=%lu last_t=%llu V=%s I=%s P=%s raw_i=%ld raw_v=%ld sd=%s written=%lu sd_drops=%lu sd_err=%d mqtt=%s published=%lu mqtt_drops=%lu mqtt_err=%d",
 			(unsigned long)uart_sink_sample_count,
 			uart_sink_latest_sample.time_ms,
+			voltage_v,
+			current_a,
+			power_w,
+			(long)uart_sink_latest_sample.raw_current_mv,
+			(long)uart_sink_latest_sample.raw_voltage_mv,
 			storage_status.ready ? "ready" : "down",
 			(unsigned long)storage_status.samples_written,
 			(unsigned long)storage_status.queue_drops,

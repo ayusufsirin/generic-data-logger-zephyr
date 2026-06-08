@@ -25,6 +25,7 @@ The firmware uses a single default production build:
 - ESP32 AP mode
 - MQTT telemetry
 - local web status endpoint
+- one `led0` pulse per recorded sample when the board exposes a user LED
 
 Bench-only UART status output is available as an optional extra config fragment.
 
@@ -118,6 +119,10 @@ EXTRA_CONF_FILE='configs/real_adc.conf;configs/uart_status.conf;configs/sd_csv.c
 
 If you are using an `ESP32-S2 LOLIN Mini` with an `ACS758 100B` powered from `3.3 V` and wired directly to `GPIO1`, add `configs/acs758_100b_3v3_direct.conf` to `EXTRA_CONF_FILE` so the current-sensor calibration matches that wiring.
 
+That bench mode prints periodic `power_logger_uart_sink: status:` lines with the latest voltage, current, power, and raw ADC readings.
+
+The activity LED pulse width defaults to 20 ms and follows the same sample cadence as `CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS`.
+
 ## Flash
 
 Classic ESP32 DevKit boards usually appear as `/dev/ttyUSB0` or `/dev/ttyUSB1` because they use a USB-to-UART bridge.
@@ -151,7 +156,7 @@ ESP_DEVICE=/dev/ttyUSB0 ./scripts/monitor.sh
 Expected output depends on build mode:
 
 - production build: web, SD, and MQTT activity; little or no UART output
-- bench UART status build: periodic `power_logger_uart_sink: status:` lines
+- bench UART status build: periodic `power_logger_uart_sink: status:` lines with the latest `V=...` and `I=...` levels
 
 ## Wiring
 
@@ -199,3 +204,4 @@ Implemented:
 - MQTT telemetry
 - local web status endpoint
 - optional bench-only UART status sink
+- optional per-sample `led0` activity pulse
