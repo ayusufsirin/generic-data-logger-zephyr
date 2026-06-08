@@ -220,6 +220,35 @@ CONFIG_POWER_LOGGER_CURRENT_OUTPUT_DIVIDER_MILLI=2000
 
 This means the ADC sees half of the real ACS758 output voltage, and the firmware multiplies the ADC millivolts by `2.0` before applying the ACS758 sensitivity.
 
+## ACS758 100B powered from 3.3 V with direct ADC connection
+
+If your exact sensor is an `ACS758 100B` and you power the sensor from the LOLIN S2 Mini `3V3` rail, the sensor output becomes ratiometric to `3.3 V` instead of `5 V`.
+
+That changes two important points:
+
+1. The zero-current output is near `VCC / 2`, so it is around `1.65 V` instead of `2.5 V`.
+2. The sensitivity scales down with supply voltage. A `100B` part is typically `20 mV/A` at `5.0 V`, so at `3.3 V` it is approximately `13.2 mV/A`.
+
+With that wiring, the ADC can be connected directly:
+
+```text
+LOLIN S2 Mini 3V3  --->  ACS758 VCC
+LOLIN S2 Mini GND  --->  ACS758 GND
+ACS758 OUT         --->  LOLIN S2 Mini GPIO1
+```
+
+Firmware changes for this direct-connection case:
+
+```text
+CONFIG_POWER_LOGGER_CURRENT_OUTPUT_DIVIDER_MILLI=1000
+CONFIG_POWER_LOGGER_CURRENT_ZERO_MV=1650
+CONFIG_POWER_LOGGER_CURRENT_SENSITIVITY_UV_PER_A=13200
+```
+
+Keep boot-time zero calibration enabled. It will measure the actual idle output on your board and correct small sensor offset errors automatically.
+
+This direct-3.3-V setup is only appropriate when the sensor output always stays inside the ESP32 ADC input range. If your module is intended for `5 V` operation, or if you want the repo's default wiring and calibration values, use the `5V + 10k/10k divider` method above instead.
+
 ## Battery voltage divider wiring
 
 For direct ESP32 measurement, use `100 kΩ` top and `10 kΩ` bottom. This gives an 11:1 divider and keeps a fully charged 6S LiPo near `2.29 V` at the ADC input, which fits the classic ESP32 overlay's `12 dB` attenuation setup.

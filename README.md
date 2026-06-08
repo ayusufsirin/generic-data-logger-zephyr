@@ -116,6 +116,8 @@ EXTRA_CONF_FILE='configs/real_adc.conf;configs/uart_status.conf;configs/sd_csv.c
 ./scripts/build.sh
 ```
 
+If you are using an `ESP32-S2 LOLIN Mini` with an `ACS758 100B` powered from `3.3 V` and wired directly to `GPIO1`, add `configs/acs758_100b_3v3_direct.conf` to `EXTRA_CONF_FILE` so the current-sensor calibration matches that wiring.
+
 ## Flash
 
 Classic ESP32 DevKit boards usually appear as `/dev/ttyUSB0` or `/dev/ttyUSB1` because they use a USB-to-UART bridge.
