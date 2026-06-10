@@ -436,6 +436,34 @@ static int web_status_try_serve_sd_asset(int client_fd, const char *path, bool h
 #endif
 }
 
+static const char *find_content_length(const char *buf)
+{
+	const char *p = buf;
+	while (*p) {
+		/* Simple case-insensitive check for "Content-Length: " */
+		if ((p[0] == 'C' || p[0] == 'c') &&
+		    (p[1] == 'O' || p[1] == 'o') &&
+		    (p[2] == 'N' || p[2] == 'n') &&
+		    (p[3] == 'T' || p[3] == 't') &&
+		    (p[4] == 'E' || p[4] == 'e') &&
+		    (p[5] == 'N' || p[5] == 'n') &&
+		    (p[6] == 'T' || p[6] == 't') &&
+		    p[7] == '-' &&
+		    (p[8] == 'L' || p[8] == 'l') &&
+		    (p[9] == 'E' || p[9] == 'e') &&
+		    (p[10] == 'N' || p[10] == 'n') &&
+		    (p[11] == 'G' || p[11] == 'g') &&
+		    (p[12] == 'T' || p[12] == 't') &&
+		    (p[13] == 'H' || p[13] == 'h') &&
+		    p[14] == ':' &&
+		    p[15] == ' ') {
+			return p;
+		}
+		p++;
+	}
+	return NULL;
+}
+
 static int web_status_handle_upload(int client_fd, const char *initial_buf, ssize_t initial_received, const char *filename)
 {
 #if !IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
@@ -451,16 +479,16 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf, ssiz
 	}
 	body_start += 4;
 
-	const char *cl_ptr = strstr(initial_buf, "Content-Length: ");
-	if (cl_ptr == NULL) {
-		cl_ptr = strstr(initial_buf, "content-length: ");
-	}
+	const char *cl_ptr = find_content_length(initial_buf);
 	if (cl_ptr == NULL) {
 		return -EINVAL;
 	}
 
 	size_t content_length = (size_t)strtoul(cl_ptr + 16, NULL, 10);
-	size_t initial_body_len = initial_received - (body_start - initial_buf);
+	size_t initial_body_len = 0;
+	if (initial_received > (body_start - initial_buf)) {
+		initial_body_len = initial_received - (body_start - initial_buf);
+	}
 
 	struct fs_file_t file;
 	char fs_path[256];
@@ -491,6 +519,7 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf, ssiz
 		ssize_t w = fs_write(&file, body_start, initial_body_len);
 		if (w < 0) {
 			(void)storage_fs_close(&file);
+			atomic_set(&power_logger_sinks_suspended, 0);
 			return w;
 		}
 		written_total += w;
@@ -511,6 +540,7 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf, ssiz
 		ssize_t w = fs_write(&file, buf, r);
 		if (w < 0) {
 			(void)storage_fs_close(&file);
+			atomic_set(&power_logger_sinks_suspended, 0);
 			return w;
 		}
 		written_total += w;
@@ -537,16 +567,16 @@ static int web_status_handle_firmware_upload(int client_fd, const char *initial_
 	}
 	body_start += 4;
 
-	const char *cl_ptr = strstr(initial_buf, "Content-Length: ");
-	if (cl_ptr == NULL) {
-		cl_ptr = strstr(initial_buf, "content-length: ");
-	}
+	const char *cl_ptr = find_content_length(initial_buf);
 	if (cl_ptr == NULL) {
 		return -EINVAL;
 	}
 
 	size_t content_length = (size_t)strtoul(cl_ptr + 16, NULL, 10);
-	size_t initial_body_len = initial_received - (body_start - initial_buf);
+	size_t initial_body_len = 0;
+	if (initial_received > (body_start - initial_buf)) {
+		initial_body_len = initial_received - (body_start - initial_buf);
+	}
 
 	struct flash_img_context ctx;
 	int ret;
@@ -560,9 +590,11 @@ static int web_status_handle_firmware_upload(int client_fd, const char *initial_
 	}
 
 	size_t written_total = 0;
+
 	if (initial_body_len > 0) {
 		ret = flash_img_buffered_write(&ctx, body_start, initial_body_len, false);
 		if (ret < 0) {
+			atomic_set(&power_logger_sinks_suspended, 0);
 			return ret;
 		}
 		written_total += initial_body_len;
