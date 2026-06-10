@@ -16,6 +16,12 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/sys/util.h>
 
+#if IS_ENABLED(CONFIG_IMG_MANAGER)
+#include <zephyr/dfu/flash_img.h>
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/sys/reboot.h>
+#endif
+
 LOG_MODULE_REGISTER(power_logger_web_status, LOG_LEVEL_INF);
 
 #if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS)
@@ -497,6 +503,72 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf, ssiz
 #endif
 }
 
+#if IS_ENABLED(CONFIG_IMG_MANAGER)
+static int web_status_handle_firmware_upload(int client_fd, const char *initial_buf, ssize_t initial_received)
+{
+	const char *body_start = strstr(initial_buf, "\r\n\r\n");
+	if (body_start == NULL) {
+		return -EINVAL;
+	}
+	body_start += 4;
+
+	const char *cl_ptr = strstr(initial_buf, "Content-Length: ");
+	if (cl_ptr == NULL) {
+		cl_ptr = strstr(initial_buf, "content-length: ");
+	}
+	if (cl_ptr == NULL) {
+		return -EINVAL;
+	}
+
+	size_t content_length = (size_t)strtoul(cl_ptr + 16, NULL, 10);
+	size_t initial_body_len = initial_received - (body_start - initial_buf);
+
+	struct flash_img_context ctx;
+	int ret;
+
+	ret = flash_img_init(&ctx);
+	if (ret < 0) {
+		return ret;
+	}
+
+	size_t written_total = 0;
+	if (initial_body_len > 0) {
+		ret = flash_img_buffered_write(&ctx, body_start, initial_body_len, false);
+		if (ret < 0) {
+			return ret;
+		}
+		written_total += initial_body_len;
+	}
+
+	char buf[512];
+	while (written_total < content_length) {
+		size_t to_read = sizeof(buf);
+		if (content_length - written_total < to_read) {
+			to_read = content_length - written_total;
+		}
+
+		ssize_t r = zsock_recv(client_fd, buf, to_read, 0);
+		if (r <= 0) {
+			break;
+		}
+
+		bool flush = (written_total + r == content_length);
+		ret = flash_img_buffered_write(&ctx, buf, r, flush);
+		if (ret < 0) {
+			return ret;
+		}
+		written_total += r;
+	}
+
+	const char response[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+	web_status_send_all(client_fd, response, sizeof(response) - 1);
+
+	boot_request_upgrade(BOOT_UPGRADE_TEST);
+	sys_reboot(SYS_REBOOT_COLD);
+	return 0;
+}
+#endif
+
 static int web_status_handle_client(int client_fd)
 {
 	char request[1024];
@@ -532,6 +604,12 @@ static int web_status_handle_client(int client_fd)
 		    (strcmp(parsed.path, "/api/upload") == 0)) {
 			return web_status_handle_upload(client_fd, request, received);
 		}
+#if IS_ENABLED(CONFIG_IMG_MANAGER)
+		if ((strcmp(parsed.path, "/firmware") == 0) ||
+		    (strcmp(parsed.path, "/api/firmware") == 0)) {
+			return web_status_handle_firmware_upload(client_fd, request, received);
+		}
+#endif
 		return web_status_send_redirect(client_fd, false);
 	}
 
