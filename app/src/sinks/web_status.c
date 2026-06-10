@@ -65,7 +65,7 @@ static const char web_status_fallback_page[] =
 	"update();setInterval(update,1000);"
 	"async function upload(){const f=document.getElementById('f').files[0];if(!f)return;"
 	"const s=document.getElementById('upstat');s.textContent='Uploading...';"
-	"try{const r=await fetch('/upload',{method:'POST',body:f});"
+	"try{const r=await fetch('/upload/'+encodeURIComponent(f.name),{method:'POST',body:f});"
 	"if(r.ok){s.textContent='Done!';setTimeout(()=>location.reload(),1000);}"
 	"else{s.textContent='Failed: '+r.status;}}catch(e){s.textContent='Error: '+e;}}"
 	"</script></main></body></html>\n";
@@ -424,12 +424,13 @@ static int web_status_try_serve_sd_asset(int client_fd, const char *path, bool h
 #endif
 }
 
-static int web_status_handle_upload(int client_fd, const char *initial_buf, ssize_t initial_received)
+static int web_status_handle_upload(int client_fd, const char *initial_buf, ssize_t initial_received, const char *filename)
 {
 #if !IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
 	ARG_UNUSED(client_fd);
 	ARG_UNUSED(initial_buf);
 	ARG_UNUSED(initial_received);
+	ARG_UNUSED(filename);
 	return -ENOTSUP;
 #else
 	const char *body_start = strstr(initial_buf, "\r\n\r\n");
@@ -451,9 +452,16 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf, ssiz
 
 	struct fs_file_t file;
 	char fs_path[256];
+	char target_path[128];
 	int ret;
 
-	ret = web_status_build_fs_path("/index.html", fs_path, sizeof(fs_path));
+	if ((filename == NULL) || (filename[0] == '\0')) {
+		return -EINVAL;
+	}
+
+	(void)snprintk(target_path, sizeof(target_path), "/%s", filename);
+
+	ret = web_status_build_fs_path(target_path, fs_path, sizeof(fs_path));
 	if (ret < 0) {
 		return ret;
 	}
@@ -600,9 +608,10 @@ static int web_status_handle_client(int client_fd)
 	}
 
 	if (parsed.is_post) {
-		if ((strcmp(parsed.path, "/upload") == 0) ||
-		    (strcmp(parsed.path, "/api/upload") == 0)) {
-			return web_status_handle_upload(client_fd, request, received);
+		if (strncmp(parsed.path, "/upload/", 8) == 0) {
+			return web_status_handle_upload(client_fd, request, received, parsed.path + 8);
+		} else if (strcmp(parsed.path, "/upload") == 0) {
+			return web_status_handle_upload(client_fd, request, received, "index.html");
 		}
 #if IS_ENABLED(CONFIG_IMG_MANAGER)
 		if ((strcmp(parsed.path, "/firmware") == 0) ||
