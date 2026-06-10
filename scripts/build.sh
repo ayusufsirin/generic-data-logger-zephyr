@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BOARD="${BOARD:-doit_esp32_devkit_v1/esp32/procpu}"
+BOARD="${BOARD:-esp32s2_lolin_mini}"
 BOARD_SLUG="${BOARD//\//_}"
 BUILD_DIR="${BUILD_DIR:-build/$BOARD_SLUG}"
-ENABLE_WIFI="${ENABLE_WIFI:-0}"
+ENABLE_WIFI="${ENABLE_WIFI:-1}"
 
 if [[ -z "${EXTRA_CONF_FILE:-}" ]]; then
   case "$BOARD" in
