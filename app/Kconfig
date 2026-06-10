@@ -23,6 +23,14 @@ config POWER_LOGGER_REAL_ADC
 
 endchoice
 
+config POWER_LOGGER_ADC_OVERSAMPLE_COUNT
+    int "ADC software oversampling count"
+    default 64
+    range 1 1000
+    help
+      Number of ADC readings to average per sample. This helps stabilize
+      noisy readings from ADCs like the ESP32's built-in ADC.
+
 config POWER_LOGGER_SAMPLE_PERIOD_MS
     int "Sample period in milliseconds"
     default 100

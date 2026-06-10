@@ -60,25 +60,36 @@ int sampler_sample_once(struct sampler_context *ctx, struct power_sample *sample
     }
 
     int ret;
-    int32_t current_mv = 0;
-    int32_t voltage_mv = 0;
+    int64_t current_mv_sum = 0;
+    int64_t voltage_mv_sum = 0;
 
-    ret = adc_backend_read_mv(POWER_LOGGER_ADC_CURRENT, &current_mv);
-    if (ret < 0) {
-        return ret;
+    for (int i = 0; i < CONFIG_POWER_LOGGER_ADC_OVERSAMPLE_COUNT; i++) {
+        int32_t current_mv = 0;
+        int32_t voltage_mv = 0;
+
+        ret = adc_backend_read_mv(POWER_LOGGER_ADC_CURRENT, &current_mv);
+        if (ret < 0) {
+            return ret;
+        }
+
+        ret = adc_backend_read_mv(POWER_LOGGER_ADC_VOLTAGE, &voltage_mv);
+        if (ret < 0) {
+            return ret;
+        }
+
+        current_mv_sum += current_mv;
+        voltage_mv_sum += voltage_mv;
     }
 
-    ret = adc_backend_read_mv(POWER_LOGGER_ADC_VOLTAGE, &voltage_mv);
-    if (ret < 0) {
-        return ret;
-    }
+    int32_t avg_current_mv = current_mv_sum / CONFIG_POWER_LOGGER_ADC_OVERSAMPLE_COUNT;
+    int32_t avg_voltage_mv = voltage_mv_sum / CONFIG_POWER_LOGGER_ADC_OVERSAMPLE_COUNT;
 
     sample->time_ms = k_uptime_get();
-    sample->raw_current_mv = current_mv;
-    sample->raw_voltage_mv = voltage_mv;
+    sample->raw_current_mv = avg_current_mv;
+    sample->raw_voltage_mv = avg_voltage_mv;
 
-    sample->current_a = current_sensor_acs758_from_adc_mv(current_mv, &ctx->current_cfg);
-    sample->voltage_v = voltage_divider_from_adc_mv(voltage_mv, &ctx->voltage_cfg);
+    sample->current_a = current_sensor_acs758_from_adc_mv(avg_current_mv, &ctx->current_cfg);
+    sample->voltage_v = voltage_divider_from_adc_mv(avg_voltage_mv, &ctx->voltage_cfg);
     sample->power_w = sample->voltage_v * sample->current_a;
 
     energy_meter_update(&ctx->energy, sample);
