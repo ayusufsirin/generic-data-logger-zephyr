@@ -602,20 +602,27 @@ static int web_status_handle_firmware_upload(int client_fd, const char *initial_
 
 static int web_status_handle_client(int client_fd)
 {
-	char request[1024];
+	char request[1536];
 	struct web_request parsed;
 	int ret;
-	ssize_t received;
+	ssize_t received = 0;
 
-	received = zsock_recv(client_fd, request, sizeof(request) - 1, 0);
-	if (received < 0) {
-		return -errno;
+	while (received < sizeof(request) - 1) {
+		ssize_t r = zsock_recv(client_fd, request + received, sizeof(request) - 1 - received, 0);
+		if (r < 0) {
+			if (received > 0) break;
+			return -errno;
+		}
+		if (r == 0) {
+			if (received > 0) break;
+			return -ECONNRESET;
+		}
+		received += r;
+		request[received] = '\0';
+		if (strstr(request, "\r\n\r\n") != NULL) {
+			break;
+		}
 	}
-	if (received == 0) {
-		return -ECONNRESET;
-	}
-
-	request[received] = '\0';
 
 	ret = web_status_parse_request(request, &parsed);
 	if (ret == -ENOTSUP) {
