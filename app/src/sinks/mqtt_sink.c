@@ -1,6 +1,7 @@
 #include "mqtt_sink.h"
 
 #include "format_utils.h"
+#include "sample_dispatcher.h"
 #include "wifi_ap.h"
 #if defined(CONFIG_POWER_LOGGER_SD_CSV)
 #include "storage_sink.h"
@@ -305,6 +306,16 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 	while (true) {
 		int ret;
 
+		if (atomic_get(&power_logger_sinks_suspended)) {
+			k_msgq_purge(&mqtt_sink_queue);
+			if (mqtt_connected) {
+				mqtt_disconnect(&mqtt_client_ctx, NULL);
+				mqtt_connected = false;
+			}
+			k_sleep(K_MSEC(100));
+			continue;
+		}
+
 #if defined(CONFIG_POWER_LOGGER_SD_CSV)
 		mqtt_wait_for_storage_startup();
 #endif
@@ -326,6 +337,10 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 		}
 
 	while (mqtt_connected) {
+			if (atomic_get(&power_logger_sinks_suspended)) {
+				break;
+			}
+
 			ret = k_msgq_get(&mqtt_sink_queue, &sample, K_NO_WAIT);
 			if (ret == 0) {
 				ret = mqtt_publish_sample(&sample);

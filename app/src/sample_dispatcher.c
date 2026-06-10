@@ -20,6 +20,8 @@
 
 LOG_MODULE_REGISTER(power_logger_dispatcher, LOG_LEVEL_INF);
 
+atomic_t power_logger_sinks_suspended = ATOMIC_INIT(0);
+
 int sample_dispatcher_init(void)
 {
 	int ret = 0;

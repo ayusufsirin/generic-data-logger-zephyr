@@ -16,6 +16,8 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/sys/util.h>
 
+#include "sample_dispatcher.h"
+
 #if IS_ENABLED(CONFIG_IMG_MANAGER)
 #include <zephyr/dfu/flash_img.h>
 #include <zephyr/dfu/mcuboot.h>
@@ -466,8 +468,11 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf, ssiz
 		return ret;
 	}
 
+	atomic_set(&power_logger_sinks_suspended, 1);
+
 	ret = storage_fs_open(&file, fs_path, FS_O_CREATE | FS_O_WRITE);
 	if (ret < 0) {
+		atomic_set(&power_logger_sinks_suspended, 0);
 		return ret;
 	}
 
@@ -502,6 +507,8 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf, ssiz
 	}
 
 	ret = storage_fs_close(&file);
+	atomic_set(&power_logger_sinks_suspended, 0);
+
 	if (ret < 0) {
 		return ret;
 	}
@@ -534,8 +541,11 @@ static int web_status_handle_firmware_upload(int client_fd, const char *initial_
 	struct flash_img_context ctx;
 	int ret;
 
+	atomic_set(&power_logger_sinks_suspended, 1);
+
 	ret = flash_img_init(&ctx);
 	if (ret < 0) {
+		atomic_set(&power_logger_sinks_suspended, 0);
 		return ret;
 	}
 
@@ -563,6 +573,7 @@ static int web_status_handle_firmware_upload(int client_fd, const char *initial_
 		bool flush = (written_total + r == content_length);
 		ret = flash_img_buffered_write(&ctx, buf, r, flush);
 		if (ret < 0) {
+			atomic_set(&power_logger_sinks_suspended, 0);
 			return ret;
 		}
 		written_total += r;
@@ -573,6 +584,8 @@ static int web_status_handle_firmware_upload(int client_fd, const char *initial_
 
 	boot_request_upgrade(BOOT_UPGRADE_TEST);
 	sys_reboot(SYS_REBOOT_COLD);
+	
+	atomic_set(&power_logger_sinks_suspended, 0);
 	return 0;
 }
 #endif

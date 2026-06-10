@@ -1,6 +1,7 @@
 #include "storage_sink.h"
 
 #include "format_utils.h"
+#include "sample_dispatcher.h"
 #include "storage_fs.h"
 
 #include <errno.h>
@@ -175,6 +176,12 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 	while (true) {
 		int ret;
+
+		if (atomic_get(&power_logger_sinks_suspended)) {
+			k_msgq_purge(&storage_sink_queue);
+			k_sleep(K_MSEC(100));
+			continue;
+		}
 
 		if (!storage_sink_ready) {
 			ret = storage_sink_open_log_file();
