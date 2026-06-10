@@ -32,6 +32,7 @@ static struct power_sample web_status_latest_sample;
 
 struct web_request {
 	bool head_only;
+	bool is_post;
 	char path[192];
 };
 
@@ -47,10 +48,21 @@ static const char web_status_fallback_page[] =
 	"</style></head><body><main><h1>Generic Data Logger</h1>"
 	"<p>SD dashboard files are not available yet. This built-in page is polling "
 	"<code>/status.json</code> directly.</p><pre id=\"status\">waiting...</pre>"
+	"<div style=\"margin-top:20px;border-top:1px solid #d8ccb7;padding-top:20px\">"
+	"<strong>Upload new dashboard (index.html):</strong><br><br>"
+	"<input type=\"file\" id=\"f\"> <button onclick=\"upload()\">Upload</button>"
+	"<span id=\"upstat\" style=\"margin-left:10px\"></span>"
+	"</div>"
 	"<script>async function update(){try{const r=await fetch('/status.json',{cache:'no-store'});"
 	"document.getElementById('status').textContent=JSON.stringify(await r.json(),null,2);}"
 	"catch(e){document.getElementById('status').textContent='request failed: '+e;}}"
-	"update();setInterval(update,1000);</script></main></body></html>\n";
+	"update();setInterval(update,1000);"
+	"async function upload(){const f=document.getElementById('f').files[0];if(!f)return;"
+	"const s=document.getElementById('upstat');s.textContent='Uploading...';"
+	"try{const r=await fetch('/upload',{method:'POST',body:f});"
+	"if(r.ok){s.textContent='Done!';setTimeout(()=>location.reload(),1000);}"
+	"else{s.textContent='Failed: '+r.status;}}catch(e){s.textContent='Error: '+e;}}"
+	"</script></main></body></html>\n";
 
 static int web_status_send_all(int client_fd, const char *buf, size_t len)
 {
@@ -161,8 +173,13 @@ static int web_status_parse_request(const char *request, struct web_request *par
 
 	if (strcmp(method, "GET") == 0) {
 		parsed->head_only = false;
+		parsed->is_post = false;
 	} else if (strcmp(method, "HEAD") == 0) {
 		parsed->head_only = true;
+		parsed->is_post = false;
+	} else if ((strcmp(method, "POST") == 0) || (strcmp(method, "PUT") == 0)) {
+		parsed->head_only = false;
+		parsed->is_post = true;
 	} else {
 		return -ENOTSUP;
 	}
@@ -401,6 +418,85 @@ static int web_status_try_serve_sd_asset(int client_fd, const char *path, bool h
 #endif
 }
 
+static int web_status_handle_upload(int client_fd, const char *initial_buf, ssize_t initial_received)
+{
+#if !IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
+	ARG_UNUSED(client_fd);
+	ARG_UNUSED(initial_buf);
+	ARG_UNUSED(initial_received);
+	return -ENOTSUP;
+#else
+	const char *body_start = strstr(initial_buf, "\r\n\r\n");
+	if (body_start == NULL) {
+		return -EINVAL;
+	}
+	body_start += 4;
+
+	const char *cl_ptr = strstr(initial_buf, "Content-Length: ");
+	if (cl_ptr == NULL) {
+		cl_ptr = strstr(initial_buf, "content-length: ");
+	}
+	if (cl_ptr == NULL) {
+		return -EINVAL;
+	}
+
+	size_t content_length = (size_t)strtoul(cl_ptr + 16, NULL, 10);
+	size_t initial_body_len = initial_received - (body_start - initial_buf);
+
+	struct fs_file_t file;
+	char fs_path[256];
+	int ret;
+
+	ret = web_status_build_fs_path("/index.html", fs_path, sizeof(fs_path));
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = storage_fs_open(&file, fs_path, FS_O_CREATE | FS_O_WRITE);
+	if (ret < 0) {
+		return ret;
+	}
+
+	size_t written_total = 0;
+	if (initial_body_len > 0) {
+		ssize_t w = fs_write(&file, body_start, initial_body_len);
+		if (w < 0) {
+			(void)storage_fs_close(&file);
+			return w;
+		}
+		written_total += w;
+	}
+
+	char buf[512];
+	while (written_total < content_length) {
+		size_t to_read = sizeof(buf);
+		if (content_length - written_total < to_read) {
+			to_read = content_length - written_total;
+		}
+
+		ssize_t r = zsock_recv(client_fd, buf, to_read, 0);
+		if (r <= 0) {
+			break;
+		}
+
+		ssize_t w = fs_write(&file, buf, r);
+		if (w < 0) {
+			(void)storage_fs_close(&file);
+			return w;
+		}
+		written_total += w;
+	}
+
+	ret = storage_fs_close(&file);
+	if (ret < 0) {
+		return ret;
+	}
+
+	const char response[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+	return web_status_send_all(client_fd, response, sizeof(response) - 1);
+#endif
+}
+
 static int web_status_handle_client(int client_fd)
 {
 	char request[1024];
@@ -428,6 +524,14 @@ static int web_status_handle_client(int client_fd)
 						     body, sizeof(body) - 1U, false, NULL);
 	}
 	if (ret < 0) {
+		return web_status_send_redirect(client_fd, false);
+	}
+
+	if (parsed.is_post) {
+		if ((strcmp(parsed.path, "/upload") == 0) ||
+		    (strcmp(parsed.path, "/api/upload") == 0)) {
+			return web_status_handle_upload(client_fd, request, received);
+		}
 		return web_status_send_redirect(client_fd, false);
 	}
 

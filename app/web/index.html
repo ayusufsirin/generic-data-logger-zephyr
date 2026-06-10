@@ -396,6 +396,21 @@
               <div class="meta-row"><span class="meta-key">Latest Time</span><span id="meta-latest">--</span></div>
               <div class="meta-row"><span class="meta-key">Last Error</span><span id="meta-error">none</span></div>
             </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-body">
+            <div class="panel-head">
+              <h2>OTA Dashboard</h2>
+            </div>
+            <div style="font-size: 0.85rem; color: var(--muted); margin-bottom: 12px;">
+              Upload a new <code>index.html</code> to the SD card without removing it.
+            </div>
+            <input type="file" id="ota-file" accept=".html" style="max-width:100%; font-size:0.8rem; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <button type="button" onclick="uploadOTA()" style="padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; font-family:var(--sans);">Upload</button>
+              <span id="ota-status" style="font-size:0.8rem; color:var(--teal); font-family:var(--mono);"></span>
+            </div>
           </div>
         </section>
       </aside>
@@ -610,6 +625,27 @@
     renderToolbar();
     poll();
     setInterval(poll, 1000);
+
+    async function uploadOTA() {
+      const f = document.getElementById("ota-file").files[0];
+      if (!f) return;
+      const s = document.getElementById("ota-status");
+      s.style.color = "var(--teal)";
+      s.textContent = "Uploading...";
+      try {
+        const r = await fetch("/upload", { method: "POST", body: f });
+        if (r.ok) {
+          s.textContent = "Done!";
+          setTimeout(() => location.reload(), 1000);
+        } else {
+          s.style.color = "var(--red)";
+          s.textContent = "Fail: " + r.status;
+        }
+      } catch (e) {
+        s.style.color = "var(--red)";
+        s.textContent = "Error";
+      }
+    }
   </script>
 </body>
 </html>
