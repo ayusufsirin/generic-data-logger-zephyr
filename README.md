@@ -24,7 +24,7 @@ The firmware uses a single default production build:
 - SD CSV logging
 - ESP32 AP mode
 - MQTT telemetry
-- local web status endpoint
+- captive-portal web dashboard on the AP
 - one `led0` pulse per recorded sample when the board exposes a user LED
 
 Bench-only UART status output is available as an optional extra config fragment.
@@ -44,6 +44,7 @@ generic-data-logger-zephyr/
 │   ├── overlays/
 │   └── src/
 ├── docs/
+│   ├── sd-card.md
 │   └── wiring.md
 └── scripts/
     ├── init-workspace.sh
@@ -123,6 +124,36 @@ That bench mode prints periodic `power_logger_uart_sink: status:` lines with the
 
 The activity LED pulse width defaults to 20 ms and follows the same sample cadence as `CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS`.
 
+## Deploy the AP dashboard
+
+The MCU now serves the dashboard directly on the AP-side HTTP server:
+
+- dashboard URL: `http://192.168.4.1/`
+- JSON feed: `http://192.168.4.1/status.json`
+- HTTP port: `80`
+- captive DNS: all AP-side DNS queries resolve to the ESP32 AP IP
+
+To keep the page out of MCU flash, copy the tracked dashboard file:
+
+```text
+app/web/index.html
+```
+
+onto the SD card as:
+
+```text
+/www/index.html
+```
+
+The production build looks for the SD web root at:
+
+```text
+/SD:/www
+```
+
+If the SD card or `/www/index.html` is missing, the firmware falls back to a
+small built-in HTML page that still polls `/status.json`.
+
 ## Flash
 
 Classic ESP32 DevKit boards usually appear as `/dev/ttyUSB0` or `/dev/ttyUSB1` because they use a USB-to-UART bridge.
@@ -158,12 +189,18 @@ Expected output depends on build mode:
 - production build: web, SD, and MQTT activity; little or no UART output
 - bench UART status build: periodic `power_logger_uart_sink: status:` lines with the latest `V=...` and `I=...` levels
 
-## Wiring
+## Docs
 
-See:
+Hardware wiring:
 
 ```text
 docs/wiring.md
+```
+
+SD card preparation:
+
+```text
+docs/sd-card.md
 ```
 
 Current planned pin map:
@@ -202,6 +239,6 @@ Implemented:
 - SD CSV logging
 - ESP32 AP mode
 - MQTT telemetry
-- local web status endpoint
+- captive-portal web dashboard with `/status.json`
 - optional bench-only UART status sink
 - optional per-sample `led0` activity pulse
