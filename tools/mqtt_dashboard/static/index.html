@@ -481,6 +481,37 @@
             </div>
           </div>
         </section>
+        <section class="panel">
+          <div class="panel-body">
+            <div class="panel-head">
+              <h2>OTA Dashboard</h2>
+            </div>
+            <div style="font-size: 0.85rem; color: var(--muted); margin-bottom: 12px;">
+              Upload any file (e.g. <code>index.html</code>) to the SD card without removing it.
+            </div>
+            <input type="file" id="ota-file" style="max-width:100%; font-size:0.8rem; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <button type="button" onclick="uploadOTA()" style="padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; font-family:var(--sans);">Upload</button>
+              <span id="ota-status" style="font-size:0.8rem; color:var(--accent); font-family:var(--mono);"></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-body">
+            <div class="panel-head">
+              <h2>OTA Firmware</h2>
+            </div>
+            <div style="font-size: 0.85rem; color: var(--muted); margin-bottom: 12px;">
+              Upload a signed <code>app_update.bin</code> to flash the MCU. Device will reboot.
+            </div>
+            <input type="file" id="ota-fw-file" accept=".bin" style="max-width:100%; font-size:0.8rem; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <button type="button" onclick="uploadFW()" style="padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; font-family:var(--sans);">Flash</button>
+              <span id="ota-fw-status" style="font-size:0.8rem; color:var(--accent); font-family:var(--mono);"></span>
+            </div>
+          </div>
+        </section>
       </aside>
     </div>
   </div>
@@ -799,6 +830,51 @@
       source.onerror = () => {
         document.getElementById("connection-pill").textContent = "reconnecting to event stream...";
       };
+    }
+
+    async function uploadOTA() {
+      const f = document.getElementById("ota-file").files[0];
+      if (!f) return;
+      const s = document.getElementById("ota-status");
+      s.style.color = "var(--accent)";
+      s.textContent = "Uploading...";
+      try {
+        const r = await fetch("/upload/" + encodeURIComponent(f.name), { method: "POST", body: f });
+        if (r.ok) {
+          s.textContent = "Done!";
+          setTimeout(() => location.reload(), 1000);
+        } else {
+          s.style.color = "var(--danger)";
+          s.textContent = "Fail: " + r.status;
+        }
+      } catch (e) {
+        s.style.color = "var(--danger)";
+        s.textContent = "Error";
+      }
+    }
+
+    async function uploadFW() {
+      const f = document.getElementById("ota-fw-file").files[0];
+      if (!f) return;
+      const s = document.getElementById("ota-fw-status");
+      s.style.color = "var(--accent)";
+      s.textContent = "Flashing...";
+      try {
+        const r = await fetch("/firmware", { method: "POST", body: f });
+        if (r.ok) {
+          s.textContent = "Rebooting!";
+          setTimeout(() => {
+            s.textContent = "Reconnecting...";
+            setTimeout(() => location.reload(), 4000);
+          }, 1000);
+        } else {
+          s.style.color = "var(--danger)";
+          s.textContent = "Fail: " + r.status;
+        }
+      } catch (e) {
+        s.style.color = "var(--danger)";
+        s.textContent = "Error";
+      }
     }
 
     renderMetricToolbar();
