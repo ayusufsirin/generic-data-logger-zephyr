@@ -11,7 +11,7 @@ if [[ -z "${EXTRA_CONF_FILE:-}" ]]; then
     esp32s2_lolin_mini)
       EXTRA_CONF_FILE="configs/real_adc.conf;configs/acs758_100b_3v3_direct.conf;configs/sd_csv.conf;configs/uart_status.conf;configs/ota.conf"
       if [[ "$ENABLE_WIFI" == "1" ]]; then
-        EXTRA_CONF_FILE="configs/real_adc.conf;configs/acs758_100b_3v3_direct.conf;configs/sd_csv.conf;configs/mqtt_ap.conf;configs/web_status.conf;configs/ota.conf"
+        EXTRA_CONF_FILE="configs/real_adc.conf;configs/acs758_100b_3v3_direct.conf;configs/sd_csv.conf;configs/mqtt_ap.conf;configs/web_status.conf;configs/uart_status.conf;configs/ota.conf"
       fi
       ;;
     *)

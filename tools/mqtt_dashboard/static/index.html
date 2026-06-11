@@ -736,12 +736,40 @@
       renderChart();
     }
 
+    async function pollEsp32Status() {
+      try {
+        const response = await fetch("/status.json", { cache: "no-store" });
+        if (response.ok) {
+          const sample = await response.json();
+          state.status.ready = sample.ready;
+          state.status.time_ms = sample.time_ms;
+          
+          state.samples.push(sample);
+          if (state.samples.length > 200) {
+            state.samples.shift();
+          }
+          renderAll();
+          document.getElementById("connection-pill").textContent = "polling /status.json";
+        }
+      } catch (err) {
+        document.getElementById("connection-pill").textContent = "reconnecting...";
+      }
+    }
+
     async function loadInitialState() {
-      const response = await fetch("/api/state", { cache: "no-store" });
-      const snapshot = await response.json();
-      state.status = snapshot.status || {};
-      state.samples = snapshot.samples || [];
-      renderAll();
+      try {
+        const response = await fetch("/api/state", { cache: "no-store" });
+        if (!response.ok) throw new Error("Fallback to ESP32");
+        const snapshot = await response.json();
+        state.status = snapshot.status || {};
+        state.samples = snapshot.samples || [];
+        renderAll();
+        return true;
+      } catch (err) {
+        // Fallback for direct ESP32 hosting
+        setInterval(pollEsp32Status, 1000);
+        return false;
+      }
     }
 
     function connectEvents() {
@@ -774,7 +802,9 @@
     }
 
     renderMetricToolbar();
-    loadInitialState().then(connectEvents);
+    loadInitialState().then((useEvents) => {
+      if (useEvents) connectEvents();
+    });
   </script>
 </body>
 </html>

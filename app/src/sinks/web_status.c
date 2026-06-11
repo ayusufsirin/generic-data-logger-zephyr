@@ -569,8 +569,12 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf,
 		return ret;
 	}
 
+	/* Ensure the directory exists (ignore error if it already exists) */
+	(void)fs_mkdir(CONFIG_POWER_LOGGER_WEB_STATUS_FS_ROOT);
+
 	ret = storage_fs_open(&file, fs_path, FS_O_CREATE | FS_O_WRITE);
 	if (ret < 0) {
+		atomic_set(&power_logger_sinks_suspended, 0);
 		return ret;
 	}
 
@@ -578,6 +582,7 @@ static int web_status_handle_upload(int client_fd, const char *initial_buf,
 					     fs_write_cb, &file);
 
 	(void)storage_fs_close(&file);
+	atomic_set(&power_logger_sinks_suspended, 0);
 	return ret;
 #endif
 }
