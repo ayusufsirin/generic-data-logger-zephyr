@@ -365,7 +365,10 @@
           <div class="panel-body">
             <div class="panel-head">
               <h2>Live Telemetry</h2>
-              <div class="eyebrow" id="latest-received">no samples yet</div>
+              <div style="display:flex; align-items:center; gap: 12px;">
+                <button type="button" onclick="calibrateZero()" style="padding:4px 10px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; font-family:var(--sans); font-size:0.8rem; color:var(--muted); box-shadow:0 1px 2px rgba(0,0,0,0.05);">Zero Calibrate</button>
+                <div class="eyebrow" id="latest-received">no samples yet</div>
+              </div>
             </div>
 
             <div class="stats-grid">
@@ -874,6 +877,19 @@
       } catch (e) {
         s.style.color = "var(--danger)";
         s.textContent = "Error";
+      }
+    }
+
+    async function calibrateZero() {
+      try {
+        const r = await fetch("/api/calibrate", { method: "POST" });
+        if (r.ok) {
+          alert("Zero calibration requested! The device will pause sampling for a few seconds to calibrate current to 0A and reset energy accumulators.");
+        } else {
+          alert("Calibration request failed (HTTP " + r.status + "). Are you hosting this directly on the ESP32?");
+        }
+      } catch (e) {
+        alert("Calibration request error: " + e);
       }
     }
 

@@ -18,6 +18,7 @@ struct sampler_context {
 int sampler_init(struct sampler_context *ctx);
 int sampler_calibrate_current_zero(struct sampler_context *ctx);
 int sampler_sample_once(struct sampler_context *ctx, struct power_sample *sample);
+void power_logger_request_calibration(void);
 
 #ifdef __cplusplus
 }

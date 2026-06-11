@@ -17,6 +17,7 @@
 #include <zephyr/sys/util.h>
 
 #include "sample_dispatcher.h"
+#include "sampler.h"
 
 #if IS_ENABLED(CONFIG_IMG_MANAGER)
 #include <zephyr/dfu/flash_img.h>
@@ -658,6 +659,12 @@ static int web_status_handle_client(int client_fd)
 			return web_status_handle_upload(client_fd, request, received, parsed.path + 8);
 		} else if (strcmp(parsed.path, "/upload") == 0) {
 			return web_status_handle_upload(client_fd, request, received, "index.html");
+		} else if (strcmp(parsed.path, "/api/calibrate") == 0) {
+			power_logger_request_calibration();
+			return web_status_send_body_response(client_fd,
+							     "HTTP/1.1 200 OK",
+							     "application/json",
+							     "{\"status\":\"ok\"}", 15, false, NULL);
 		}
 #if IS_ENABLED(CONFIG_IMG_MANAGER)
 		if ((strcmp(parsed.path, "/firmware") == 0) ||

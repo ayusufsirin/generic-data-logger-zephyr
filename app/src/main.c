@@ -5,6 +5,14 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
+#include <zephyr/sys/atomic.h>
+
+atomic_t g_calibrate_request = ATOMIC_INIT(0);
+
+void power_logger_request_calibration(void)
+{
+	atomic_set(&g_calibrate_request, 1);
+}
 
 LOG_MODULE_REGISTER(power_logger_main, LOG_LEVEL_INF);
 
@@ -22,6 +30,12 @@ static void sampler_thread_entry(void *arg1, void *arg2, void *arg3)
 	ARG_UNUSED(arg3);
 
 	while (true) {
+		if (atomic_cas(&g_calibrate_request, 1, 0)) {
+			LOG_INF("Calibration requested via API");
+			sampler_calibrate_current_zero(sampler);
+			energy_meter_init(&sampler->energy);
+		}
+
 		struct power_sample sample;
 		int ret;
 
