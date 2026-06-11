@@ -6,6 +6,8 @@
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <zephyr/fs/fs.h>
@@ -72,7 +74,30 @@ static int storage_sink_open_log_file(void)
 		return ret;
 	}
 
-	ret = storage_fs_stat(CONFIG_POWER_LOGGER_CSV_PATH, &stat);
+	int index = 1;
+	struct fs_file_t idx_file;
+	static char path_buf[128];
+	
+	snprintk(path_buf, sizeof(path_buf), "/SD:/log_index.txt");
+	ret = storage_fs_open(&idx_file, path_buf, FS_O_READ);
+	if (ret == 0) {
+		char buf[16] = {0};
+		fs_read(&idx_file, buf, sizeof(buf) - 1);
+		storage_fs_close(&idx_file);
+		index = atoi(buf) + 1;
+	}
+
+	ret = storage_fs_open(&idx_file, path_buf, FS_O_CREATE | FS_O_WRITE);
+	if (ret == 0) {
+		char buf[16];
+		int len = snprintk(buf, sizeof(buf), "%d", index);
+		fs_write(&idx_file, buf, len);
+		storage_fs_close(&idx_file);
+	}
+
+	snprintk(path_buf, sizeof(path_buf), "/SD:/log_%04d.csv", index);
+
+	ret = storage_fs_stat(path_buf, &stat);
 	if (ret == -ENOENT) {
 		write_header = true;
 	} else if ((ret == 0) && (stat.size == 0U)) {
@@ -81,7 +106,7 @@ static int storage_sink_open_log_file(void)
 		return ret;
 	}
 
-	ret = storage_fs_open(&storage_log_file, CONFIG_POWER_LOGGER_CSV_PATH,
+	ret = storage_fs_open(&storage_log_file, path_buf,
 			      FS_O_CREATE | FS_O_WRITE | FS_O_APPEND);
 	if (ret < 0) {
 		return ret;
@@ -107,7 +132,7 @@ static int storage_sink_open_log_file(void)
 
 	storage_sink_ready = true;
 	storage_sink_last_error = 0;
-	LOG_INF("CSV sink opened: %s", CONFIG_POWER_LOGGER_CSV_PATH);
+	LOG_INF("CSV sink opened: %s", path_buf);
 	return 0;
 }
 

@@ -42,6 +42,7 @@ static struct power_sample web_status_latest_sample;
 struct web_request {
 	bool head_only;
 	bool is_post;
+	bool is_delete;
 	char path[192];
 };
 
@@ -193,12 +194,19 @@ static int web_status_parse_request(const char *request, struct web_request *par
 	if (strcmp(method, "GET") == 0) {
 		parsed->head_only = false;
 		parsed->is_post = false;
+		parsed->is_delete = false;
 	} else if (strcmp(method, "HEAD") == 0) {
 		parsed->head_only = true;
 		parsed->is_post = false;
+		parsed->is_delete = false;
 	} else if ((strcmp(method, "POST") == 0) || (strcmp(method, "PUT") == 0)) {
 		parsed->head_only = false;
 		parsed->is_post = true;
+		parsed->is_delete = false;
+	} else if (strcmp(method, "DELETE") == 0) {
+		parsed->head_only = false;
+		parsed->is_post = false;
+		parsed->is_delete = true;
 	} else {
 		return -ENOTSUP;
 	}
@@ -435,6 +443,98 @@ static int web_status_try_serve_sd_asset(int client_fd, const char *path, bool h
 	ret = storage_fs_close(&file);
 	return ret;
 #endif
+}
+
+static int web_status_serve_log_file(int client_fd, const char *filename, bool head_only)
+{
+	struct fs_dirent entry;
+	struct fs_file_t file;
+	char fs_path[256];
+	char buf[512];
+	const char *content_type;
+	int ret;
+
+	if ((strchr(filename, '/') != NULL) || (strchr(filename, '\\') != NULL)) {
+		return -EINVAL;
+	}
+
+	snprintk(fs_path, sizeof(fs_path), "/SD:/%s", filename);
+
+	ret = storage_fs_stat(fs_path, &entry);
+	if (ret < 0) {
+		return ret;
+	}
+
+	if (entry.type != FS_DIR_ENTRY_FILE) {
+		return -ENOENT;
+	}
+
+	ret = storage_fs_open(&file, fs_path, FS_O_READ);
+	if (ret < 0) {
+		return ret;
+	}
+
+	content_type = web_status_content_type_for_path(fs_path);
+	ret = web_status_send_headers(client_fd, "HTTP/1.1 200 OK",
+				      content_type, entry.size, NULL);
+	if (ret < 0 || head_only) {
+		(void)storage_fs_close(&file);
+		return ret;
+	}
+
+	while (true) {
+		ssize_t read_len = fs_read(&file, buf, sizeof(buf));
+
+		if (read_len < 0) {
+			storage_fs_note_error((int)read_len);
+			(void)storage_fs_close(&file);
+			return (int)read_len;
+		}
+
+		if (read_len == 0) {
+			break;
+		}
+
+		ret = web_status_send_all(client_fd, buf, (size_t)read_len);
+		if (ret < 0) {
+			(void)storage_fs_close(&file);
+			return ret;
+		}
+	}
+
+	ret = storage_fs_close(&file);
+	return ret;
+}
+
+static int web_status_send_logs_list(int client_fd)
+{
+	struct fs_dir_t dirp;
+	struct fs_dirent entry;
+	char buf[256];
+	int ret;
+
+	fs_dir_t_init(&dirp);
+	ret = fs_opendir(&dirp, "/SD:");
+	if (ret < 0) {
+		return web_status_send_body_response(client_fd, "HTTP/1.1 500 Error", "application/json", "[]", 2, false, NULL);
+	}
+
+	const char headers[] = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n[";
+	ret = web_status_send_all(client_fd, headers, sizeof(headers) - 1);
+	if (ret < 0) { fs_closedir(&dirp); return ret; }
+
+	bool first = true;
+	while (fs_readdir(&dirp, &entry) == 0 && entry.name[0] != 0) {
+		if (entry.type == FS_DIR_ENTRY_FILE && strncmp(entry.name, "log_", 4) == 0 && strstr(entry.name, ".csv") != NULL) {
+			int len = snprintk(buf, sizeof(buf), "%s{\"name\":\"%s\",\"size\":%lu}", first ? "" : ",", entry.name, (unsigned long)entry.size);
+			first = false;
+			web_status_send_all(client_fd, buf, len);
+		}
+	}
+	fs_closedir(&dirp);
+
+	web_status_send_all(client_fd, "]", 1);
+	return 0;
 }
 
 static bool casecmp_prefix(const char *str, const char *prefix)
@@ -675,9 +775,30 @@ static int web_status_handle_client(int client_fd)
 		return web_status_send_redirect(client_fd, false);
 	}
 
+	if (parsed.is_delete) {
+		if (strncmp(parsed.path, "/api/logs/", 10) == 0) {
+			char path[256];
+			if (strchr(parsed.path + 10, '/') != NULL || strchr(parsed.path + 10, '\\') != NULL) {
+				return web_status_send_redirect(client_fd, false);
+			}
+			snprintk(path, sizeof(path), "/SD:/%s", parsed.path + 10);
+			fs_unlink(path);
+			return web_status_send_body_response(client_fd, "HTTP/1.1 200 OK", "application/json", "{\"status\":\"ok\"}", 15, false, NULL);
+		}
+		return web_status_send_redirect(client_fd, false);
+	}
+
 	if ((strcmp(parsed.path, "/status.json") == 0) ||
 	    (strcmp(parsed.path, "/api/status") == 0)) {
 		return web_status_send_status_json(client_fd, parsed.head_only);
+	}
+
+	if (strcmp(parsed.path, "/api/logs") == 0) {
+		return web_status_send_logs_list(client_fd);
+	}
+
+	if (strncmp(parsed.path, "/logs/", 6) == 0) {
+		return web_status_serve_log_file(client_fd, parsed.path + 6, parsed.head_only);
 	}
 
 	if (web_status_is_probe_path(parsed.path)) {

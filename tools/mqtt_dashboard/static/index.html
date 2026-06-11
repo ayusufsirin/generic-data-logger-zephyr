@@ -517,6 +517,20 @@
         </section>
       </aside>
     </div>
+    
+    <div style="margin-top: 24px;">
+      <section class="panel">
+        <div class="panel-body">
+          <div class="panel-head">
+            <h2>SD Card Logs</h2>
+            <button type="button" onclick="refreshLogs()" style="padding:4px 8px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; font-size:0.75rem;">Refresh</button>
+          </div>
+          <div id="logs-list" style="font-size: 0.85rem; max-height: 250px; overflow-y: auto; margin-top: 8px;">
+            <div style="color:var(--muted)">Loading...</div>
+          </div>
+        </div>
+      </section>
+    </div>
   </div>
 
   <script>
@@ -893,9 +907,50 @@
       }
     }
 
+    async function refreshLogs() {
+      const list = document.getElementById("logs-list");
+      list.innerHTML = '<div style="color:var(--muted)">Loading...</div>';
+      try {
+        const r = await fetch("/api/logs");
+        if (!r.ok) throw new Error("Failed to load");
+        const logs = await r.json();
+        if (logs.length === 0) {
+          list.innerHTML = '<div style="color:var(--muted)">No logs found.</div>';
+          return;
+        }
+        logs.sort((a, b) => a.name.localeCompare(b.name));
+        list.innerHTML = logs.map(l => `
+          <div style="display:flex; justify-content:space-between; align-items:center; padding: 6px 0; border-bottom: 1px solid var(--line);">
+            <div style="display:flex; flex-direction:column;">
+              <a href="/logs/${l.name}" target="_blank" style="color:var(--text); text-decoration:none; font-weight:500;">${l.name}</a>
+              <span style="color:var(--muted); font-size:0.75rem;">${(l.size / 1024).toFixed(1)} KB</span>
+            </div>
+            <button onclick="deleteLog('${l.name}')" style="padding:4px 8px; border-radius:6px; border:1px solid #ffcdd2; background:#ffebee; color:#c62828; cursor:pointer; font-size:0.75rem;">Delete</button>
+          </div>
+        `).join('');
+      } catch (e) {
+        list.innerHTML = '<div style="color:var(--danger)">Error loading logs</div>';
+      }
+    }
+
+    async function deleteLog(name) {
+      if (!confirm("Delete " + name + "?")) return;
+      try {
+        const r = await fetch("/api/logs/" + name, { method: "DELETE" });
+        if (r.ok) {
+          refreshLogs();
+        } else {
+          alert("Failed to delete log");
+        }
+      } catch (e) {
+        alert("Error deleting log");
+      }
+    }
+
     renderMetricToolbar();
     loadInitialState().then((useEvents) => {
       if (useEvents) connectEvents();
+      refreshLogs();
     });
   </script>
 </body>
