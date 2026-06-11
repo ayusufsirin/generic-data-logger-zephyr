@@ -139,6 +139,10 @@ The MCU now serves the dashboard directly on the AP-side HTTP server:
 - JSON feed: `http://192.168.4.1/status.json`
 - HTTP port: `80`
 - captive DNS: all AP-side DNS queries resolve to the ESP32 AP IP
+- dashboard file upload: `POST /upload/<filename>` or `POST /upload`
+- OTA firmware upload: `POST /firmware`
+- log list/download/delete: `/api/logs`, `/logs/<filename>`, `DELETE /api/logs/<filename>`
+- zero calibration trigger: `POST /api/calibrate`
 
 To keep the page out of MCU flash, copy the tracked dashboard asset:
 
@@ -164,6 +168,9 @@ served directly by the MCU from the SD card, it falls back to polling
 
 If the SD card or `/www/index.html` is missing, the firmware falls back to a
 small built-in HTML page that still polls `/status.json`.
+
+The same HTTP server also exposes OTA update, SD asset upload, and CSV log
+management actions. See `docs/web-ui.md` for the full workflow.
 
 ## Flash
 
@@ -196,7 +203,7 @@ Press EN or RESET once after flashing if the app does not start automatically
 ## Monitor serial output
 
 ```bash
-ESP_DEVICE=/dev/ttyUSB0 ./scripts/monitor.sh
+ESP_DEVICE=/dev/ttyACM0 ./scripts/monitor.sh
 ```
 
 Expected output depends on build mode:
@@ -216,6 +223,12 @@ SD card preparation:
 
 ```text
 docs/sd-card.md
+```
+
+Web UI, OTA, and log management:
+
+```text
+docs/web-ui.md
 ```
 
 Current planned pin map:
@@ -247,7 +260,7 @@ git apply 000X-some-feature.patch
 
 Implemented:
 
-- real ADC sampling on `GPIO34` and `GPIO35`
+- real ADC sampling on supported board-specific input pins
 - ACS758 conversion layer
 - voltage divider conversion layer
 - energy integration in mAh/Wh
@@ -255,5 +268,9 @@ Implemented:
 - ESP32 AP mode
 - MQTT telemetry
 - captive-portal web dashboard with `/status.json`
+- SD-hosted dashboard file upload
+- OTA firmware upload through the web UI
+- CSV log list/download/delete through the web UI
+- browser-triggered zero calibration
 - optional bench-only UART status sink
 - optional per-sample `led0` activity pulse
