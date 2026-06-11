@@ -359,6 +359,22 @@
       <div class="status-pill" id="connection-pill">Waiting for MQTT samples</div>
     </header>
 
+    <div style="margin-bottom: 24px;">
+      <section class="panel">
+        <div class="panel-body" style="padding: 16px 24px;">
+          <details>
+            <summary style="cursor:pointer; display:flex; justify-content:space-between; align-items:center; outline:none; font-weight:600; font-size:1.1rem; color:var(--text);">
+              SD Card Logs
+              <button type="button" onclick="event.preventDefault(); event.stopPropagation(); refreshLogs()" style="padding:4px 8px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; font-size:0.75rem; font-family:var(--sans); font-weight:normal; color:var(--text);">Refresh</button>
+            </summary>
+            <div id="logs-list" style="font-size: 0.85rem; max-height: 250px; overflow-y: auto; margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px;">
+              <div style="color:var(--muted)">Loading...</div>
+            </div>
+          </details>
+        </div>
+      </section>
+    </div>
+
     <div class="layout">
       <main class="stack">
         <section class="panel">
@@ -516,20 +532,6 @@
           </div>
         </section>
       </aside>
-    </div>
-    
-    <div style="margin-top: 24px;">
-      <section class="panel">
-        <div class="panel-body">
-          <div class="panel-head">
-            <h2>SD Card Logs</h2>
-            <button type="button" onclick="refreshLogs()" style="padding:4px 8px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; font-size:0.75rem;">Refresh</button>
-          </div>
-          <div id="logs-list" style="font-size: 0.85rem; max-height: 250px; overflow-y: auto; margin-top: 8px;">
-            <div style="color:var(--muted)">Loading...</div>
-          </div>
-        </div>
-      </section>
     </div>
   </div>
 
