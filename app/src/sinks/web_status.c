@@ -436,130 +436,37 @@ static int web_status_try_serve_sd_asset(int client_fd, const char *path, bool h
 #endif
 }
 
+static bool casecmp_prefix(const char *str, const char *prefix)
+{
+	while (*prefix) {
+		char c1 = *str++;
+		char c2 = *prefix++;
+		if (c1 >= 'A' && c1 <= 'Z') c1 += 32;
+		if (c2 >= 'A' && c2 <= 'Z') c2 += 32;
+		if (c1 != c2) return false;
+	}
+	return true;
+}
+
 static const char *find_content_length(const char *buf)
 {
 	const char *p = buf;
-	while (*p) {
-		/* Simple case-insensitive check for "Content-Length: " */
-		if ((p[0] == 'C' || p[0] == 'c') &&
-		    (p[1] == 'O' || p[1] == 'o') &&
-		    (p[2] == 'N' || p[2] == 'n') &&
-		    (p[3] == 'T' || p[3] == 't') &&
-		    (p[4] == 'E' || p[4] == 'e') &&
-		    (p[5] == 'N' || p[5] == 'n') &&
-		    (p[6] == 'T' || p[6] == 't') &&
-		    p[7] == '-' &&
-		    (p[8] == 'L' || p[8] == 'l') &&
-		    (p[9] == 'E' || p[9] == 'e') &&
-		    (p[10] == 'N' || p[10] == 'n') &&
-		    (p[11] == 'G' || p[11] == 'g') &&
-		    (p[12] == 'T' || p[12] == 't') &&
-		    (p[13] == 'H' || p[13] == 'h') &&
-		    p[14] == ':' &&
-		    p[15] == ' ') {
+	while (p && *p) {
+		if (casecmp_prefix(p, "Content-Length:")) {
 			return p;
 		}
-		p++;
+		p = strchr(p, '\n');
+		if (p) {
+			p++;
+		}
 	}
 	return NULL;
 }
 
-static int web_status_handle_upload(int client_fd, const char *initial_buf, ssize_t initial_received, const char *filename)
-{
-#if !IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
-	ARG_UNUSED(client_fd);
-	ARG_UNUSED(initial_buf);
-	ARG_UNUSED(initial_received);
-	ARG_UNUSED(filename);
-	return -ENOTSUP;
-#else
-	const char *body_start = strstr(initial_buf, "\r\n\r\n");
-	if (body_start == NULL) {
-		return -EINVAL;
-	}
-	body_start += 4;
+typedef int (*write_cb_t)(void *ctx, const void *data, size_t len, bool flush);
 
-	const char *cl_ptr = find_content_length(initial_buf);
-	if (cl_ptr == NULL) {
-		return -EINVAL;
-	}
-
-	size_t content_length = (size_t)strtoul(cl_ptr + 16, NULL, 10);
-	size_t initial_body_len = 0;
-	if (initial_received > (body_start - initial_buf)) {
-		initial_body_len = initial_received - (body_start - initial_buf);
-	}
-
-	struct fs_file_t file;
-	char fs_path[256];
-	char target_path[128];
-	int ret;
-
-	if ((filename == NULL) || (filename[0] == '\0')) {
-		return -EINVAL;
-	}
-
-	(void)snprintk(target_path, sizeof(target_path), "/%s", filename);
-
-	ret = web_status_build_fs_path(target_path, fs_path, sizeof(fs_path));
-	if (ret < 0) {
-		return ret;
-	}
-
-	atomic_set(&power_logger_sinks_suspended, 1);
-
-	ret = storage_fs_open(&file, fs_path, FS_O_CREATE | FS_O_WRITE);
-	if (ret < 0) {
-		atomic_set(&power_logger_sinks_suspended, 0);
-		return ret;
-	}
-
-	size_t written_total = 0;
-	if (initial_body_len > 0) {
-		ssize_t w = fs_write(&file, body_start, initial_body_len);
-		if (w < 0) {
-			(void)storage_fs_close(&file);
-			atomic_set(&power_logger_sinks_suspended, 0);
-			return w;
-		}
-		written_total += w;
-	}
-
-	char buf[512];
-	while (written_total < content_length) {
-		size_t to_read = sizeof(buf);
-		if (content_length - written_total < to_read) {
-			to_read = content_length - written_total;
-		}
-
-		ssize_t r = zsock_recv(client_fd, buf, to_read, 0);
-		if (r <= 0) {
-			break;
-		}
-
-		ssize_t w = fs_write(&file, buf, r);
-		if (w < 0) {
-			(void)storage_fs_close(&file);
-			atomic_set(&power_logger_sinks_suspended, 0);
-			return w;
-		}
-		written_total += w;
-	}
-
-	ret = storage_fs_close(&file);
-	atomic_set(&power_logger_sinks_suspended, 0);
-
-	if (ret < 0) {
-		return ret;
-	}
-
-	const char response[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
-	return web_status_send_all(client_fd, response, sizeof(response) - 1);
-#endif
-}
-
-#if IS_ENABLED(CONFIG_IMG_MANAGER)
-static int web_status_handle_firmware_upload(int client_fd, const char *initial_buf, ssize_t initial_received)
+static int web_status_process_upload_body(int client_fd, const char *initial_buf,
+					  ssize_t initial_received, write_cb_t write_cb, void *ctx)
 {
 	const char *body_start = strstr(initial_buf, "\r\n\r\n");
 	if (body_start == NULL) {
@@ -572,27 +479,20 @@ static int web_status_handle_firmware_upload(int client_fd, const char *initial_
 		return -EINVAL;
 	}
 
-	size_t content_length = (size_t)strtoul(cl_ptr + 16, NULL, 10);
+	size_t content_length = (size_t)strtoul(cl_ptr + 15, NULL, 10);
 	size_t initial_body_len = 0;
 	if (initial_received > (body_start - initial_buf)) {
 		initial_body_len = initial_received - (body_start - initial_buf);
 	}
 
-	struct flash_img_context ctx;
-	int ret;
+	size_t written_total = 0;
+	int ret = 0;
 
 	atomic_set(&power_logger_sinks_suspended, 1);
 
-	ret = flash_img_init(&ctx);
-	if (ret < 0) {
-		atomic_set(&power_logger_sinks_suspended, 0);
-		return ret;
-	}
-
-	size_t written_total = 0;
-
 	if (initial_body_len > 0) {
-		ret = flash_img_buffered_write(&ctx, body_start, initial_body_len, false);
+		bool flush = (written_total + initial_body_len == content_length);
+		ret = write_cb(ctx, body_start, initial_body_len, flush);
 		if (ret < 0) {
 			atomic_set(&power_logger_sinks_suspended, 0);
 			return ret;
@@ -609,32 +509,111 @@ static int web_status_handle_firmware_upload(int client_fd, const char *initial_
 
 		ssize_t r = zsock_recv(client_fd, buf, to_read, 0);
 		if (r <= 0) {
+			ret = (r == 0) ? -ECONNRESET : -errno;
 			break;
 		}
 
 		bool flush = (written_total + r == content_length);
-		ret = flash_img_buffered_write(&ctx, buf, r, flush);
+		ret = write_cb(ctx, buf, r, flush);
 		if (ret < 0) {
-			atomic_set(&power_logger_sinks_suspended, 0);
-			return ret;
+			break;
 		}
 		written_total += r;
 	}
 
-	const char response[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
-	web_status_send_all(client_fd, response, sizeof(response) - 1);
-
-	boot_request_upgrade(BOOT_UPGRADE_TEST);
-	sys_reboot(SYS_REBOOT_COLD);
-	
 	atomic_set(&power_logger_sinks_suspended, 0);
-	return 0;
+
+	if (ret < 0) {
+		return ret;
+	}
+
+	const char response[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+	return web_status_send_all(client_fd, response, sizeof(response) - 1);
+}
+
+static int fs_write_cb(void *ctx, const void *data, size_t len, bool flush)
+{
+	struct fs_file_t *file = ctx;
+	ARG_UNUSED(flush);
+
+	ssize_t w = fs_write(file, data, len);
+	if (w < 0) {
+		return (int)w;
+	}
+	return ((size_t)w == len) ? 0 : -EIO;
+}
+
+static int web_status_handle_upload(int client_fd, const char *initial_buf,
+				    ssize_t initial_received, const char *filename)
+{
+#if !IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
+	ARG_UNUSED(client_fd);
+	ARG_UNUSED(initial_buf);
+	ARG_UNUSED(initial_received);
+	ARG_UNUSED(filename);
+	return -ENOTSUP;
+#else
+	struct fs_file_t file;
+	char fs_path[256];
+	char target_path[128];
+	int ret;
+
+	if ((filename == NULL) || (filename[0] == '\0')) {
+		return -EINVAL;
+	}
+
+	(void)snprintk(target_path, sizeof(target_path), "/%s", filename);
+
+	ret = web_status_build_fs_path(target_path, fs_path, sizeof(fs_path));
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = storage_fs_open(&file, fs_path, FS_O_CREATE | FS_O_WRITE);
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = web_status_process_upload_body(client_fd, initial_buf, initial_received,
+					     fs_write_cb, &file);
+
+	(void)storage_fs_close(&file);
+	return ret;
+#endif
+}
+
+#if IS_ENABLED(CONFIG_IMG_MANAGER)
+static int flash_write_cb(void *ctx, const void *data, size_t len, bool flush)
+{
+	struct flash_img_context *f_ctx = ctx;
+	return flash_img_buffered_write(f_ctx, data, len, flush);
+}
+
+static int web_status_handle_firmware_upload(int client_fd, const char *initial_buf,
+					     ssize_t initial_received)
+{
+	struct flash_img_context ctx;
+	int ret;
+
+	ret = flash_img_init(&ctx);
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = web_status_process_upload_body(client_fd, initial_buf, initial_received,
+					     flash_write_cb, &ctx);
+	if (ret == 0) {
+		boot_request_upgrade(BOOT_UPGRADE_TEST);
+		sys_reboot(SYS_REBOOT_COLD);
+	}
+
+	return ret;
 }
 #endif
 
 static int web_status_handle_client(int client_fd)
 {
-	char request[1536];
+	char request[4096];
 	struct web_request parsed;
 	int ret;
 	ssize_t received = 0;
