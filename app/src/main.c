@@ -7,6 +7,10 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/sys/atomic.h>
 
+#if IS_ENABLED(CONFIG_IMG_MANAGER)
+#include <zephyr/dfu/mcuboot.h>
+#endif
+
 atomic_t g_calibrate_request = ATOMIC_INIT(0);
 
 void power_logger_request_calibration(void)
@@ -61,6 +65,15 @@ int main(void)
 		CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS,
 		IS_ENABLED(CONFIG_POWER_LOGGER_FAKE_ADC),
 		IS_ENABLED(CONFIG_POWER_LOGGER_REAL_ADC));
+
+#if IS_ENABLED(CONFIG_IMG_MANAGER)
+	ret = boot_write_img_confirmed();
+	if (ret < 0) {
+		LOG_ERR("Failed to confirm image: %d", ret);
+	} else {
+		LOG_INF("Image confirmed (MCUboot)");
+	}
+#endif
 
 	ret = sampler_init(&sampler);
 	if (ret < 0) {
