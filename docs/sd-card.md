@@ -57,7 +57,7 @@ After the logger starts writing samples, the card will usually look like this:
 2. Create a single FAT32 partition on the card.
 3. Mount the card on your host machine.
 4. Create a `www` directory at the root of the card.
-5. Copy [app/web/index.html](/home/joseph/Projects/generic-data-logger-zephyr/app/web/index.html:1) to `www/index.html` on the card.
+5. Copy `tools/mqtt_dashboard/static/index.html` to `www/index.html` on the card.
 6. Eject the card cleanly before inserting it into the target board.
 
 ## Linux example
@@ -95,7 +95,7 @@ Mount it and copy the dashboard file:
 mkdir -p /tmp/power-logger-sd
 sudo mount /dev/sdX1 /tmp/power-logger-sd
 mkdir -p /tmp/power-logger-sd/www
-cp app/web/index.html /tmp/power-logger-sd/www/index.html
+cp tools/mqtt_dashboard/static/index.html /tmp/power-logger-sd/www/index.html
 sync
 sudo umount /tmp/power-logger-sd
 ```
@@ -113,7 +113,7 @@ Power the board down before removing the card unless you have explicitly stopped
 
 If the card is not working as expected:
 
-- Check the SPI wiring in [docs/wiring.md](/home/joseph/Projects/generic-data-logger-zephyr/docs/wiring.md:253).
+- Check the SPI wiring in `docs/wiring.md`.
 - Confirm the card is FAT32, not exFAT or NTFS.
 - Confirm the root directory contains `www/index.html`.
 - Confirm the build includes `configs/sd_csv.conf` and `configs/web_status.conf`.

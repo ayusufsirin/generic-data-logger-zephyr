@@ -1,9 +1,10 @@
 # Generic Data Logger Zephyr
 
-A lightweight Zephyr RTOS data logger project for the DOIT ESP32 DevKit V1 (`ESP32-WROOM-32`).
+A lightweight Zephyr RTOS data logger project for ESP32-class Zephyr boards.
 
-The current hardware target is an RC/ESC power logger:
+The current hardware targets for the RC/ESC power logger are:
 
+- Wemos LOLIN ESP32-S2 Mini
 - DOIT ESP32 DevKit V1
 - ACS758 Hall current sensor
 - Battery voltage divider
@@ -18,16 +19,17 @@ The project intentionally follows a simple Docker workflow:
 - no hidden Docker volumes
 - Zephyr workspace lives directly inside this project directory
 
-The firmware uses a single default production build:
+The helper scripts default to the `esp32s2_lolin_mini` board and this feature set:
 
-- real ADC on `GPIO34` and `GPIO35`
+- real ADC
 - SD CSV logging
 - ESP32 AP mode
 - MQTT telemetry
 - captive-portal web dashboard on the AP
 - one `led0` pulse per recorded sample when the board exposes a user LED
 
-Bench-only UART status output is available as an optional extra config fragment.
+UART status output is enabled in the default `esp32s2_lolin_mini` helper build
+and can be added to other build variants with an extra config fragment.
 
 ## Directory layout
 
@@ -100,21 +102,26 @@ These paths are ignored by Git.
 ./scripts/build.sh
 ```
 
-Equivalent manual command:
+Equivalent manual command for the default helper-script target:
 
 ```bash
-west build -s app -b doit_esp32_devkit_v1/esp32/procpu \
-  -d build/doit_esp32_devkit_v1_esp32_procpu -p always -- \
-  -DEXTRA_CONF_FILE=configs/real_adc.conf\;configs/sd_csv.conf\;configs/mqtt_ap.conf\;configs/web_status.conf \
-  -DEXTRA_DTC_OVERLAY_FILE=overlays/doit_esp32_devkit_v1_esp32_procpu_real_adc.overlay.example
+west build -s app -b esp32s2_lolin_mini \
+  -d build/esp32s2_lolin_mini -p always -- \
+  -DEXTRA_CONF_FILE=configs/real_adc.conf\;configs/acs758_100b_3v3_direct.conf\;configs/sd_csv.conf\;configs/mqtt_ap.conf\;configs/web_status.conf\;configs/uart_status.conf\;configs/ota.conf \
+  -DEXTRA_DTC_OVERLAY_FILE=overlays/esp32s2_lolin_mini_real_adc.overlay.example
 ```
 
-To target a different board later, override `BOARD=...` when calling the helper scripts.
-
-Optional bench UART status mode:
+To target a different board, override `BOARD=...` when calling the helper scripts. For example:
 
 ```bash
-EXTRA_CONF_FILE='configs/real_adc.conf;configs/uart_status.conf;configs/sd_csv.conf;configs/mqtt_ap.conf;configs/web_status.conf' \
+BOARD='doit_esp32_devkit_v1/esp32/procpu' ./scripts/build.sh
+```
+
+To enable UART status output on boards or build variants that do not already
+include it by default:
+
+```bash
+EXTRA_CONF_FILE='configs/real_adc.conf;configs/acs758_100b_3v3_direct.conf;configs/sd_csv.conf;configs/mqtt_ap.conf;configs/web_status.conf;configs/uart_status.conf;configs/ota.conf' \
 ./scripts/build.sh
 ```
 
@@ -133,10 +140,10 @@ The MCU now serves the dashboard directly on the AP-side HTTP server:
 - HTTP port: `80`
 - captive DNS: all AP-side DNS queries resolve to the ESP32 AP IP
 
-To keep the page out of MCU flash, copy the tracked dashboard file:
+To keep the page out of MCU flash, copy the tracked dashboard asset:
 
 ```text
-app/web/index.html
+tools/mqtt_dashboard/static/index.html
 ```
 
 onto the SD card as:
@@ -151,15 +158,23 @@ The production build looks for the SD web root at:
 /SD:/www
 ```
 
+The same page is also used by the host-side MQTT dashboard tool. When it is
+served directly by the MCU from the SD card, it falls back to polling
+`/status.json`.
+
 If the SD card or `/www/index.html` is missing, the firmware falls back to a
 small built-in HTML page that still polls `/status.json`.
 
 ## Flash
 
-Classic ESP32 DevKit boards usually appear as `/dev/ttyUSB0` or `/dev/ttyUSB1` because they use a USB-to-UART bridge.
+For the default `esp32s2_lolin_mini` target, `scripts/flash.sh` uses
+`/dev/ttyACM0` unless you override `ESP_DEVICE=...`.
+
+Classic ESP32 DevKit boards usually appear as `/dev/ttyUSB0` or `/dev/ttyUSB1`
+because they use a USB-to-UART bridge.
 
 ```bash
-ESP_DEVICE=/dev/ttyUSB0 ./scripts/flash.sh
+ESP_DEVICE=/dev/ttyACM0 ./scripts/flash.sh
 ```
 
 If your device path is different, check it on the host or inside Docker:
