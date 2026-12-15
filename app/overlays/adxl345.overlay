@@ -1,8 +1,9 @@
+#include <zephyr/dt-bindings/sensor/adxl345.h>
 &i2c0 {
     gdl_adxl345: accelerometer@53 {
         compatible = "adi,adxl345";
         reg = <0x53>;
-        odr = <10>; /* 100 Hz */
+        odr = <ADXL345_DT_ODR_100>; /* 100 Hz */
         status = "okay";
     };
 };

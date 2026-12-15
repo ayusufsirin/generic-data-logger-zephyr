@@ -74,7 +74,20 @@ int motion_sampler_init(void)
     configure_device(lsm_mag, MOTION_BIT(MOTION_LSM_MAG));
 #endif
 #if defined(CONFIG_GDL_SENSOR_ADXL345)
-    configure_device(adxl, MOTION_BIT(MOTION_ADXL_ACCEL));
+    /* Zephyr 4.4.0 polling init writes 25 Hz even with odr=100 Hz in DT.
+     * Set it via the native API, which also updates driver state.
+     */
+    if (configure_device(adxl, MOTION_BIT(MOTION_ADXL_ACCEL))) {
+        const struct sensor_value odr = { .val1 = 100, .val2 = 0 };
+        int ret = sensor_attr_set(adxl, SENSOR_CHAN_ACCEL_XYZ,
+                                  SENSOR_ATTR_SAMPLING_FREQUENCY, &odr);
+        if (ret < 0) {
+            ready &= ~MOTION_BIT(MOTION_ADXL_ACCEL);
+            LOG_ERR("ADXL345 ODR setup failed: %d", ret);
+        } else {
+            LOG_INF("ADXL345 ODR configured: 100 Hz");
+        }
+    }
 #endif
     return ready ? 0 : -ENODEV;
 }
