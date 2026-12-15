@@ -267,7 +267,7 @@ int web_status_init(void)
 {
 #if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_CAPTIVE_DNS)
     int ret = captive_dns_init();
-    if (ret < 0) return ret;
+    if (ret < 0) LOG_WRN("Captive DNS unavailable: %d", ret);
 #endif
     int result = http_server_start();
     if (!result) LOG_INF("Native HTTP server starting on port %u",http_port);

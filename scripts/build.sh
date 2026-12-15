@@ -53,7 +53,7 @@ if [[ "$PROFILE" == motion_logger || "$PROFILE" == combined_logger ]]; then
     if [[ "$ENABLE_MQTT" == 1 ]]; then conf+=(configs/mqtt_ap.conf configs/motion_mqtt.conf); fi
     if [[ "$ENABLE_WEB" == 1 ]]; then
       conf+=(configs/web_status.conf)
-      # Use the built-in motion-aware fallback; legacy SD UI can be enabled manually.
+      # Use the embedded motion-aware dashboard; SD assets are disabled.
       conf+=(configs/motion_web.conf)
     fi
     EXTRA_CONF_FILE=$(IFS=';'; echo "${conf[*]}")

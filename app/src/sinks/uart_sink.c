@@ -22,6 +22,7 @@ static bool uart_sink_started;
 static bool uart_sink_have_sample;
 static struct power_sample uart_sink_latest_sample;
 static uint32_t uart_sink_sample_count;
+static struct k_spinlock snapshot_lock;
 
 static void uart_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 {
@@ -43,7 +44,14 @@ static void uart_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 		(void)mqtt_sink_get_status(&mqtt_status);
 #endif
 
-		if (!uart_sink_have_sample) {
+		struct power_sample sample;
+		k_spinlock_key_t key = k_spin_lock(&snapshot_lock);
+		bool have_sample = uart_sink_have_sample;
+		sample = uart_sink_latest_sample;
+		uint32_t sample_count = uart_sink_sample_count;
+		k_spin_unlock(&snapshot_lock, key);
+
+		if (!have_sample) {
 			LOG_INF("status: waiting for first sample sd=%s written=%lu sd_err=%d mqtt=%s published=%lu mqtt_err=%d",
 				storage_status.ready ? "ready" : "down",
 				(unsigned long)storage_status.samples_written,
@@ -58,18 +66,18 @@ static void uart_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 		char current_a[24];
 		char power_w[24];
 
-		format_float_3(voltage_v, sizeof(voltage_v), uart_sink_latest_sample.voltage_v);
-		format_float_3(current_a, sizeof(current_a), uart_sink_latest_sample.current_a);
-		format_float_3(power_w, sizeof(power_w), uart_sink_latest_sample.power_w);
+		format_float_3(voltage_v, sizeof(voltage_v), sample.voltage_v);
+		format_float_3(current_a, sizeof(current_a), sample.current_a);
+		format_float_3(power_w, sizeof(power_w), sample.power_w);
 
 		LOG_INF("status: samples=%lu last_t=%llu V=%s I=%s P=%s raw_i=%ld raw_v=%ld sd=%s written=%lu sd_drops=%lu sd_err=%d mqtt=%s published=%lu mqtt_drops=%lu mqtt_err=%d",
-			(unsigned long)uart_sink_sample_count,
-			uart_sink_latest_sample.time_ms,
+			(unsigned long)sample_count,
+			sample.time_ms,
 			voltage_v,
 			current_a,
 			power_w,
-			(long)uart_sink_latest_sample.raw_current_mv,
-			(long)uart_sink_latest_sample.raw_voltage_mv,
+			(long)sample.raw_current_mv,
+			(long)sample.raw_voltage_mv,
 			storage_status.ready ? "ready" : "down",
 			(unsigned long)storage_status.samples_written,
 			(unsigned long)storage_status.queue_drops,
@@ -101,9 +109,11 @@ int uart_sink_write(const struct power_sample *sample)
 		return -EINVAL;
 	}
 
+	k_spinlock_key_t key = k_spin_lock(&snapshot_lock);
 	uart_sink_latest_sample = *sample;
 	uart_sink_have_sample = true;
 	uart_sink_sample_count++;
+	k_spin_unlock(&snapshot_lock, key);
 	return 0;
 }
 

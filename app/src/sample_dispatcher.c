@@ -29,7 +29,7 @@ int sample_dispatcher_init(void)
 #if IS_ENABLED(CONFIG_POWER_LOGGER_UART_SINK)
 	ret = uart_sink_init();
 	if (ret < 0) {
-		return ret;
+		LOG_ERR("UART sink init failed: %d", ret);
 	}
 #endif
 
@@ -37,7 +37,6 @@ int sample_dispatcher_init(void)
 	ret = storage_sink_init();
 	if (ret < 0) {
 		LOG_ERR("storage sink init failed: %d", ret);
-		return ret;
 	}
 #endif
 
@@ -45,7 +44,6 @@ int sample_dispatcher_init(void)
 	ret = mqtt_sink_init();
 	if (ret < 0) {
 		LOG_ERR("mqtt sink init failed: %d", ret);
-		return ret;
 	}
 #endif
 
@@ -53,10 +51,11 @@ int sample_dispatcher_init(void)
 	ret = web_status_init();
 	if (ret < 0) {
 		LOG_ERR("web status init failed: %d", ret);
-		return ret;
 	}
 #endif
 
+	/* Optional sink failures must not prevent acquisition. */
+	ARG_UNUSED(ret);
 	return 0;
 }
 
