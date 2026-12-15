@@ -16,6 +16,15 @@ BUILD_ASSERT(DT_NODE_HAS_STATUS(MPU_NODE, okay), "MPU6050 requires its devicetre
 static const struct device *const mpu = DEVICE_DT_GET(MPU_NODE);
 #endif
 
+#if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
+#define LSM_ACCEL_NODE DT_NODELABEL(gdl_lsm_accel)
+#define LSM_MAG_NODE DT_NODELABEL(gdl_lsm_mag)
+BUILD_ASSERT(DT_NODE_HAS_STATUS(LSM_ACCEL_NODE, okay) && DT_NODE_HAS_STATUS(LSM_MAG_NODE, okay),
+             "LSM303DLHC requires its devicetree overlay");
+static const struct device *const lsm_accel = DEVICE_DT_GET(LSM_ACCEL_NODE);
+static const struct device *const lsm_mag = DEVICE_DT_GET(LSM_MAG_NODE);
+#endif
+
 K_THREAD_STACK_DEFINE(motion_stack, 3072);
 static struct k_thread motion_thread;
 static uint32_t enabled, ready;
@@ -38,6 +47,10 @@ int motion_sampler_init(void)
 {
 #if defined(CONFIG_GDL_SENSOR_MPU6050)
     configure_device(mpu, MOTION_BIT(MOTION_MPU_ACCEL) | MOTION_BIT(MOTION_MPU_GYRO));
+#endif
+#if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
+    configure_device(lsm_accel, MOTION_BIT(MOTION_LSM_ACCEL));
+    configure_device(lsm_mag, MOTION_BIT(MOTION_LSM_MAG));
 #endif
     return ready ? 0 : -ENODEV;
 }
@@ -76,6 +89,12 @@ static void motion_collect(struct motion_sample *s)
     int ret = (ready & MOTION_BIT(MOTION_MPU_ACCEL)) ? sensor_sample_fetch(mpu) : -ENODEV;
     read_vector(mpu, SENSOR_CHAN_ACCEL_XYZ, MOTION_MPU_ACCEL, ret, false, s);
     read_vector(mpu, SENSOR_CHAN_GYRO_XYZ, MOTION_MPU_GYRO, ret, false, s);
+#endif
+#if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
+    int accel_ret = (ready & MOTION_BIT(MOTION_LSM_ACCEL)) ? sensor_sample_fetch(lsm_accel) : -ENODEV;
+    read_vector(lsm_accel, SENSOR_CHAN_ACCEL_XYZ, MOTION_LSM_ACCEL, accel_ret, false, s);
+    int mag_ret = (ready & MOTION_BIT(MOTION_LSM_MAG)) ? sensor_sample_fetch(lsm_mag) : -ENODEV;
+    read_vector(lsm_mag, SENSOR_CHAN_MAGN_XYZ, MOTION_LSM_MAG, mag_ret, true, s);
 #endif
 }
 

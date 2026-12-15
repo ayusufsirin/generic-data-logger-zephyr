@@ -1,0 +1,12 @@
+&i2c0 {
+    gdl_lsm_accel: accelerometer@19 {
+        compatible = "st,lsm303dlhc-accel";
+        reg = <0x19>;
+        status = "okay";
+    };
+    gdl_lsm_mag: magnetometer@1e {
+        compatible = "st,lsm303dlhc-magn";
+        reg = <0x1e>;
+        status = "okay";
+    };
+};
