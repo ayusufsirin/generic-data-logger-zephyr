@@ -46,6 +46,26 @@ static struct k_thread motion_thread;
 static uint32_t enabled, ready;
 static uint32_t failures[MOTION_GROUP_COUNT];
 static uint32_t missed;
+#if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
+static uint32_t mag_retry_recovered;
+
+/* Native v4.4.0 returns -EIO for both data-not-ready and bus errors.
+ * Retry only a bounded number of times; never reuse cached data as valid.
+ * Sleep time is bounded by attempt count, not a guarantee on I2C latency.
+ */
+static int fetch_lsm_mag(void)
+{
+    int ret = sensor_sample_fetch(lsm_mag);
+    for (unsigned int retry = 0; ret == -EIO && retry < 3U; retry++) {
+        k_msleep(1);
+        ret = sensor_sample_fetch(lsm_mag);
+        if (ret == 0) {
+            mag_retry_recovered++;
+        }
+    }
+    return ret;
+}
+#endif
 
 static bool configure_device(const struct device *dev, uint32_t mask)
 {
@@ -130,7 +150,7 @@ static void motion_collect(struct motion_sample *s)
 #if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
     int accel_ret = (ready & MOTION_BIT(MOTION_LSM_ACCEL)) ? sensor_sample_fetch(lsm_accel) : -ENODEV;
     read_vector(lsm_accel, SENSOR_CHAN_ACCEL_XYZ, MOTION_LSM_ACCEL, accel_ret, false, s);
-    int mag_ret = (ready & MOTION_BIT(MOTION_LSM_MAG)) ? sensor_sample_fetch(lsm_mag) : -ENODEV;
+    int mag_ret = (ready & MOTION_BIT(MOTION_LSM_MAG)) ? fetch_lsm_mag() : -ENODEV;
     read_vector(lsm_mag, SENSOR_CHAN_MAGN_XYZ, MOTION_LSM_MAG, mag_ret, true, s);
 #endif
 #if defined(CONFIG_GDL_SENSOR_ADXL345)
@@ -153,6 +173,10 @@ static void motion_entry(void *a, void *b, void *c)
             LOG_INF("Motion seq=%u enabled=0x%x valid=0x%x missed=%u errors=%u/%u/%u/%u/%u",
                     s.sequence, enabled, s.valid, missed, failures[0], failures[1],
                     failures[2], failures[3], failures[4]);
+#if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
+            LOG_INF("LSM303 mag retry recovered=%u final_failures=%u",
+                    mag_retry_recovered, failures[MOTION_LSM_MAG]);
+#endif
         }
         next += CONFIG_GDL_MOTION_PERIOD_MS;
         int64_t now = k_uptime_get();
