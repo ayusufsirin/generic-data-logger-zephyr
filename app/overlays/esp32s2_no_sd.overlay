@@ -1,0 +1,3 @@
+&sdspi0 { status = "disabled"; };
+&sdmmc_spi0 { status = "disabled"; };
+&spi2 { status = "disabled"; };

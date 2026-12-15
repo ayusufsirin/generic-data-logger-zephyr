@@ -2,6 +2,7 @@
     gdl_adxl345: accelerometer@53 {
         compatible = "adi,adxl345";
         reg = <0x53>;
+        odr = <10>; /* 100 Hz */
         status = "okay";
     };
 };

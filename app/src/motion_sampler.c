@@ -10,6 +10,16 @@
 #include <zephyr/sys/util.h>
 LOG_MODULE_REGISTER(gdl_motion, LOG_LEVEL_INF);
 
+/* Selected overlays and build-time source flags must agree. */
+BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_NODELABEL(gdl_mpu6050), okay) ==
+             IS_ENABLED(CONFIG_GDL_SENSOR_MPU6050), "MPU6050 overlay/source mismatch");
+BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_NODELABEL(gdl_lsm_accel), okay) ==
+             IS_ENABLED(CONFIG_GDL_SENSOR_LSM303DLHC), "LSM303DLHC accel overlay/source mismatch");
+BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_NODELABEL(gdl_lsm_mag), okay) ==
+             IS_ENABLED(CONFIG_GDL_SENSOR_LSM303DLHC), "LSM303DLHC mag overlay/source mismatch");
+BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_NODELABEL(gdl_adxl345), okay) ==
+             IS_ENABLED(CONFIG_GDL_SENSOR_ADXL345), "ADXL345 overlay/source mismatch");
+
 #if defined(CONFIG_GDL_SENSOR_MPU6050)
 #define MPU_NODE DT_NODELABEL(gdl_mpu6050)
 BUILD_ASSERT(DT_NODE_HAS_STATUS(MPU_NODE, okay), "MPU6050 requires its devicetree overlay");
