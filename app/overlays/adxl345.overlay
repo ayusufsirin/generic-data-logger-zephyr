@@ -1,0 +1,7 @@
+&i2c0 {
+    gdl_adxl345: accelerometer@53 {
+        compatible = "adi,adxl345";
+        reg = <0x53>;
+        status = "okay";
+    };
+};

@@ -25,6 +25,12 @@ static const struct device *const lsm_accel = DEVICE_DT_GET(LSM_ACCEL_NODE);
 static const struct device *const lsm_mag = DEVICE_DT_GET(LSM_MAG_NODE);
 #endif
 
+#if defined(CONFIG_GDL_SENSOR_ADXL345)
+#define ADXL_NODE DT_NODELABEL(gdl_adxl345)
+BUILD_ASSERT(DT_NODE_HAS_STATUS(ADXL_NODE, okay), "ADXL345 requires its devicetree overlay");
+static const struct device *const adxl = DEVICE_DT_GET(ADXL_NODE);
+#endif
+
 K_THREAD_STACK_DEFINE(motion_stack, 3072);
 static struct k_thread motion_thread;
 static uint32_t enabled, ready;
@@ -51,6 +57,9 @@ int motion_sampler_init(void)
 #if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
     configure_device(lsm_accel, MOTION_BIT(MOTION_LSM_ACCEL));
     configure_device(lsm_mag, MOTION_BIT(MOTION_LSM_MAG));
+#endif
+#if defined(CONFIG_GDL_SENSOR_ADXL345)
+    configure_device(adxl, MOTION_BIT(MOTION_ADXL_ACCEL));
 #endif
     return ready ? 0 : -ENODEV;
 }
@@ -95,6 +104,10 @@ static void motion_collect(struct motion_sample *s)
     read_vector(lsm_accel, SENSOR_CHAN_ACCEL_XYZ, MOTION_LSM_ACCEL, accel_ret, false, s);
     int mag_ret = (ready & MOTION_BIT(MOTION_LSM_MAG)) ? sensor_sample_fetch(lsm_mag) : -ENODEV;
     read_vector(lsm_mag, SENSOR_CHAN_MAGN_XYZ, MOTION_LSM_MAG, mag_ret, true, s);
+#endif
+#if defined(CONFIG_GDL_SENSOR_ADXL345)
+    int adxl_ret = (ready & MOTION_BIT(MOTION_ADXL_ACCEL)) ? sensor_sample_fetch(adxl) : -ENODEV;
+    read_vector(adxl, SENSOR_CHAN_ACCEL_XYZ, MOTION_ADXL_ACCEL, adxl_ret, false, s);
 #endif
 }
 

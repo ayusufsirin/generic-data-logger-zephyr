@@ -16,9 +16,13 @@ config GDL_SENSOR_LSM303DLHC
     bool "LSM303DLHC motion source"
     depends on I2C && SENSOR
 
+config GDL_SENSOR_ADXL345
+    bool "ADXL345 motion source"
+    depends on I2C && SENSOR
+
 config GDL_MOTION_SOURCE
     bool
-    default y if GDL_SENSOR_MPU6050 || GDL_SENSOR_LSM303DLHC
+    default y if GDL_SENSOR_MPU6050 || GDL_SENSOR_LSM303DLHC || GDL_SENSOR_ADXL345
 
 config GDL_MOTION_PERIOD_MS
     int "Motion polling period (ms)"
