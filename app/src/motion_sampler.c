@@ -65,6 +65,11 @@ int motion_sampler_init(void)
     configure_device(mpu, MOTION_BIT(MOTION_MPU_ACCEL) | MOTION_BIT(MOTION_MPU_GYRO));
 #endif
 #if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
+    /* The GY-511 accel failed early boot init but succeeds at app startup. */
+    if (!device_is_ready(lsm_accel)) {
+        int ret = device_init(lsm_accel);
+        LOG_INF("LSM303 accel init: ret=%d ready=%d", ret, device_is_ready(lsm_accel));
+    }
     configure_device(lsm_accel, MOTION_BIT(MOTION_LSM_ACCEL));
     configure_device(lsm_mag, MOTION_BIT(MOTION_LSM_MAG));
 #endif

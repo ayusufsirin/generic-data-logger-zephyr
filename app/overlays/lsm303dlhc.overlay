@@ -1,6 +1,8 @@
 &i2c0 {
     gdl_lsm_accel: accelerometer@19 {
         compatible = "st,lsm303dlhc-accel";
+        /* Board bring-up: initialize after normal system startup. */
+        zephyr,deferred-init;
         reg = <0x19>;
         status = "okay";
     };
