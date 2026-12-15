@@ -45,6 +45,7 @@ if [[ "$PROFILE" == motion_logger || "$PROFILE" == combined_logger ]]; then
     if [[ ${#sensors[@]} == 0 ]]; then echo "Select at least one motion sensor" >&2; exit 2; fi
     if [[ "$ENABLE_SD" == 1 ]]; then
       conf+=(configs/sd_csv.conf configs/motion_sd.conf)
+      overlays+=(overlays/sd_4mhz.overlay)
     else
       overlays+=(overlays/esp32s2_no_sd.overlay)
     fi

@@ -1,0 +1,3 @@
+&sdspi0 {
+    spi-max-frequency = <4000000>;
+};

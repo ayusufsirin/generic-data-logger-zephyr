@@ -187,6 +187,12 @@ config POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES
     depends on POWER_LOGGER_SD_CSV
     range 1 10000
 
+config POWER_LOGGER_CSV_SYNC_MAX_MS
+    int "Maximum normal CSV sync interval in milliseconds"
+    default 1000
+    depends on POWER_LOGGER_SD_CSV
+    range 100 60000
+
 config POWER_LOGGER_SD_RETRY_DELAY_MS
     int "Delay before retrying SD mount/open after failure"
     default 5000
