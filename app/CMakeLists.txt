@@ -20,8 +20,16 @@ if(CONFIG_GDL_POWER_SOURCE)
     src/sensors/sensor_voltage_divider.c
     src/sinks/uart_sink.c
   )
-else()
+endif()
+
+if(CONFIG_GDL_MOTION_SOURCE)
+  target_sources(app PRIVATE src/motion_sampler.c)
+endif()
+if(NOT CONFIG_GDL_POWER_SOURCE AND NOT CONFIG_GDL_MOTION_SOURCE)
   message(FATAL_ERROR "No measurement source selected")
+endif()
+if(NOT CONFIG_GDL_POWER_SOURCE AND CONFIG_POWER_LOGGER_WEB_STATUS)
+  message(FATAL_ERROR "Motion-only web support requires the later web integration commit")
 endif()
 
 if(CONFIG_POWER_LOGGER_FAKE_ADC)

@@ -1,0 +1,111 @@
+#include "motion_sampler.h"
+#include "motion_sample.h"
+#include <errno.h>
+#include <limits.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/sensor.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
+LOG_MODULE_REGISTER(gdl_motion, LOG_LEVEL_INF);
+
+#if defined(CONFIG_GDL_SENSOR_MPU6050)
+#define MPU_NODE DT_NODELABEL(gdl_mpu6050)
+BUILD_ASSERT(DT_NODE_HAS_STATUS(MPU_NODE, okay), "MPU6050 requires its devicetree overlay");
+static const struct device *const mpu = DEVICE_DT_GET(MPU_NODE);
+#endif
+
+K_THREAD_STACK_DEFINE(motion_stack, 3072);
+static struct k_thread motion_thread;
+static uint32_t enabled, ready;
+static uint32_t failures[MOTION_GROUP_COUNT];
+static uint32_t missed;
+
+static bool configure_device(const struct device *dev, uint32_t mask)
+{
+    enabled |= mask;
+    if (!device_is_ready(dev)) {
+        LOG_ERR("Motion device not ready: %s", dev->name);
+        return false;
+    }
+    ready |= mask;
+    LOG_INF("Motion device ready: %s", dev->name);
+    return true;
+}
+
+int motion_sampler_init(void)
+{
+#if defined(CONFIG_GDL_SENSOR_MPU6050)
+    configure_device(mpu, MOTION_BIT(MOTION_MPU_ACCEL) | MOTION_BIT(MOTION_MPU_GYRO));
+#endif
+    return ready ? 0 : -ENODEV;
+}
+
+static void read_vector(const struct device *dev, enum sensor_channel channel,
+                        enum motion_group_id id, int fetch_result, bool magnetic,
+                        struct motion_sample *s)
+{
+    struct sensor_value values[3];
+    uint32_t bit = MOTION_BIT(id);
+    if (!(ready & bit)) {
+        failures[id]++;
+        return;
+    }
+    if (fetch_result < 0 || sensor_channel_get(dev, channel, values) < 0) {
+        failures[id]++;
+        return;
+    }
+    for (size_t i = 0; i < 3; i++) {
+        int64_t micro = (int64_t)values[i].val1 * 1000000 + values[i].val2;
+        /* Zephyr magnetic channel: gauss; 1 G = 100 uT. */
+        int64_t scaled = micro / (magnetic ? 10 : 1000);
+        if (scaled < INT32_MIN || scaled > INT32_MAX) {
+            failures[id]++;
+            return;
+        }
+        s->groups[id].xyz[i] = (int32_t)scaled;
+    }
+    s->groups[id].time_ms = (uint64_t)k_uptime_get();
+    s->valid |= bit;
+}
+
+static void motion_collect(struct motion_sample *s)
+{
+#if defined(CONFIG_GDL_SENSOR_MPU6050)
+    int ret = (ready & MOTION_BIT(MOTION_MPU_ACCEL)) ? sensor_sample_fetch(mpu) : -ENODEV;
+    read_vector(mpu, SENSOR_CHAN_ACCEL_XYZ, MOTION_MPU_ACCEL, ret, false, s);
+    read_vector(mpu, SENSOR_CHAN_GYRO_XYZ, MOTION_MPU_GYRO, ret, false, s);
+#endif
+}
+
+static void motion_entry(void *a, void *b, void *c)
+{
+    ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
+    int64_t next = k_uptime_get();
+    uint32_t sequence = 0;
+    for (;;) {
+        struct motion_sample s = { .time_ms = (uint64_t)k_uptime_get(),
+                                   .sequence = sequence++, .enabled = enabled };
+        motion_collect(&s);
+        if (s.sequence % 250U == 0U) {
+            LOG_INF("Motion seq=%u enabled=0x%x valid=0x%x missed=%u errors=%u/%u/%u/%u/%u",
+                    s.sequence, enabled, s.valid, missed, failures[0], failures[1],
+                    failures[2], failures[3], failures[4]);
+        }
+        next += CONFIG_GDL_MOTION_PERIOD_MS;
+        int64_t now = k_uptime_get();
+        if (next <= now) {
+            uint32_t skip = (uint32_t)((now - next) / CONFIG_GDL_MOTION_PERIOD_MS + 1);
+            missed += skip;
+            sequence += skip;
+            next += (int64_t)skip * CONFIG_GDL_MOTION_PERIOD_MS;
+        }
+        k_msleep((int32_t)(next - now));
+    }
+}
+
+void motion_sampler_start(void)
+{
+    k_thread_create(&motion_thread, motion_stack, K_THREAD_STACK_SIZEOF(motion_stack),
+                    motion_entry, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
+}

@@ -8,6 +8,20 @@ config GDL_POWER_SOURCE
     bool "Power measurement source"
     default y
 
+config GDL_SENSOR_MPU6050
+    bool "MPU6050 motion source"
+    depends on I2C && SENSOR
+
+config GDL_MOTION_SOURCE
+    bool
+    default y if GDL_SENSOR_MPU6050
+
+config GDL_MOTION_PERIOD_MS
+    int "Motion polling period (ms)"
+    default 20
+    range 10 60000
+    depends on GDL_MOTION_SOURCE
+
 choice POWER_LOGGER_ADC_BACKEND
     depends on GDL_POWER_SOURCE
     prompt "ADC backend"

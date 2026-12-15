@@ -1,0 +1,12 @@
+#include <zephyr/dt-bindings/pinctrl/esp32s2-pinctrl.h>
+&pinctrl {
+    gdl_i2c0_default: gdl_i2c0_default {
+        group1 { pinmux = <I2C0_SDA_GPIO33>, <I2C0_SCL_GPIO35>; };
+    };
+};
+&i2c0 {
+    status = "okay";
+    pinctrl-0 = <&gdl_i2c0_default>;
+    pinctrl-names = "default";
+    clock-frequency = <100000>;
+};

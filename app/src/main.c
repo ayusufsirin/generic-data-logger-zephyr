@@ -1,5 +1,6 @@
 #include "activity_led.h"
 #include "sampler.h"
+#include "motion_sampler.h"
 #include "sample_dispatcher.h"
 
 #include <zephyr/kernel.h>
@@ -103,6 +104,13 @@ int main(void)
 
 #endif
 
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+	ret = motion_sampler_init();
+	if (ret < 0) {
+		LOG_ERR("motion_sampler_init failed: %d", ret);
+		return 0;
+	}
+#endif
 	ret = sample_dispatcher_init();
 	if (ret < 0) {
 		LOG_ERR("sample_dispatcher_init failed: %d", ret);
@@ -119,6 +127,9 @@ int main(void)
 			K_THREAD_STACK_SIZEOF(sampler_thread_stack),
 			sampler_thread_entry, &sampler, NULL, NULL,
 			SAMPLER_THREAD_PRIORITY, 0, K_NO_WAIT);
+#endif
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+	motion_sampler_start();
 #endif
 
 	while (true) {
