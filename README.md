@@ -274,3 +274,8 @@ Implemented:
 - browser-triggered zero calibration
 - optional bench-only UART status sink
 - optional per-sample `led0` activity pulse
+
+### Modular motion logger (integration candidate)
+
+See [docs/motion_logger.md](docs/motion_logger.md) for configuration, wiring,
+build/flash commands and validation status. Existing power build remains the default.
