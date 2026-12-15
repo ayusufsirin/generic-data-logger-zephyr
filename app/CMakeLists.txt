@@ -8,14 +8,21 @@ target_include_directories(app PRIVATE include)
 target_sources(app PRIVATE
   src/activity_led.c
   src/main.c
-  src/sampler.c
   src/sample_dispatcher.c
-  src/energy_meter.c
-  src/sensors/sensor_current_acs758.c
-  src/sensors/sensor_voltage_divider.c
-  src/sinks/uart_sink.c
   src/util/format_utils.c
 )
+
+if(CONFIG_GDL_POWER_SOURCE)
+  target_sources(app PRIVATE
+    src/sampler.c
+    src/energy_meter.c
+    src/sensors/sensor_current_acs758.c
+    src/sensors/sensor_voltage_divider.c
+    src/sinks/uart_sink.c
+  )
+else()
+  message(FATAL_ERROR "No measurement source selected")
+endif()
 
 if(CONFIG_POWER_LOGGER_FAKE_ADC)
   target_sources(app PRIVATE src/sensors/adc_backend_fake.c)

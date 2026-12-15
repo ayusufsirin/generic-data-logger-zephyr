@@ -4,7 +4,12 @@ source "Kconfig.zephyr"
 
 menu "Generic Data Logger"
 
+config GDL_POWER_SOURCE
+    bool "Power measurement source"
+    default y
+
 choice POWER_LOGGER_ADC_BACKEND
+    depends on GDL_POWER_SOURCE
     prompt "ADC backend"
     default POWER_LOGGER_FAKE_ADC
 
@@ -39,6 +44,7 @@ config POWER_LOGGER_SAMPLE_PERIOD_MS
       Sampling period for the main logger loop. 100 ms means 10 Hz.
 
 config POWER_LOGGER_ACTIVITY_LED
+    depends on GDL_POWER_SOURCE
     bool "Pulse led0 on each recorded sample"
     default y
     depends on GPIO
@@ -103,6 +109,7 @@ config POWER_LOGGER_VOLTAGE_R_BOTTOM_OHM
     default 10000
 
 config POWER_LOGGER_UART_SINK
+    depends on GDL_POWER_SOURCE
     bool "Enable UART recorder status output"
     default n
     help

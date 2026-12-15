@@ -11,6 +11,9 @@
 #include <zephyr/dfu/mcuboot.h>
 #endif
 
+LOG_MODULE_REGISTER(power_logger_main, LOG_LEVEL_INF);
+
+#if defined(CONFIG_GDL_POWER_SOURCE)
 atomic_t g_calibrate_request = ATOMIC_INIT(0);
 
 void power_logger_request_calibration(void)
@@ -18,7 +21,8 @@ void power_logger_request_calibration(void)
 	atomic_set(&g_calibrate_request, 1);
 }
 
-LOG_MODULE_REGISTER(power_logger_main, LOG_LEVEL_INF);
+
+
 
 #define SAMPLER_THREAD_STACK_SIZE 3072
 #define SAMPLER_THREAD_PRIORITY   4
@@ -55,16 +59,22 @@ static void sampler_thread_entry(void *arg1, void *arg2, void *arg3)
 	}
 }
 
+#endif
+
 int main(void)
 {
+#if defined(CONFIG_GDL_POWER_SOURCE)
 	static struct sampler_context sampler;
+#endif
 	int ret;
 
 	LOG_INF("Generic Data Logger boot");
+#if defined(CONFIG_GDL_POWER_SOURCE)
 	LOG_INF("sample_period_ms=%d fake_adc=%d real_adc=%d",
 		CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS,
 		IS_ENABLED(CONFIG_POWER_LOGGER_FAKE_ADC),
 		IS_ENABLED(CONFIG_POWER_LOGGER_REAL_ADC));
+#endif
 
 #if IS_ENABLED(CONFIG_IMG_MANAGER)
 	ret = boot_write_img_confirmed();
@@ -75,6 +85,7 @@ int main(void)
 	}
 #endif
 
+#if defined(CONFIG_GDL_POWER_SOURCE)
 	ret = sampler_init(&sampler);
 	if (ret < 0) {
 		LOG_ERR("sampler_init failed: %d", ret);
@@ -90,6 +101,8 @@ int main(void)
 		}
 	}
 
+#endif
+
 	ret = sample_dispatcher_init();
 	if (ret < 0) {
 		LOG_ERR("sample_dispatcher_init failed: %d", ret);
@@ -101,10 +114,12 @@ int main(void)
 		LOG_WRN("activity_led_init failed: %d", ret);
 	}
 
+#if defined(CONFIG_GDL_POWER_SOURCE)
 	k_thread_create(&sampler_thread_data, sampler_thread_stack,
 			K_THREAD_STACK_SIZEOF(sampler_thread_stack),
 			sampler_thread_entry, &sampler, NULL, NULL,
 			SAMPLER_THREAD_PRIORITY, 0, K_NO_WAIT);
+#endif
 
 	while (true) {
 		k_sleep(K_FOREVER);
