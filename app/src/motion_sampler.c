@@ -67,6 +67,67 @@ static int fetch_lsm_mag(void)
 }
 #endif
 
+#if defined(CONFIG_GDL_MOTION_BRINGUP_DIAG)
+enum timing_slot { T_MPU, T_LSM_ACC, T_LSM_MAG, T_ADXL, T_DISPATCH,
+                   T_CYCLE, T_INTERVAL, T_WAKE, T_COUNT };
+static struct timing_stat {
+    uint64_t sum;
+    uint32_t max;
+    uint32_t n;
+} timing[T_COUNT];
+static uint32_t diag_executed, diag_last_missed;
+static int64_t diag_previous_tick;
+
+static void timing_add(enum timing_slot slot, uint32_t us)
+{
+    struct timing_stat *v = &timing[slot];
+    v->sum += us;
+    v->max = MAX(v->max, us);
+    v->n++;
+}
+
+static uint32_t timing_avg(enum timing_slot slot)
+{
+    const struct timing_stat *v = &timing[slot];
+    return v->n ? (uint32_t)(v->sum / v->n) : 0U;
+}
+
+static void timing_finish(enum timing_slot slot, uint32_t start)
+{
+    timing_add(slot, k_cyc_to_us_floor32(k_cycle_get_32() - start));
+}
+
+#define DIAG_BEGIN(name) uint32_t name = k_cycle_get_32()
+#define DIAG_END(slot, name) timing_finish(slot, name)
+
+static void timing_report(void)
+{
+    if (++diag_executed % 100U != 0U) {
+        return;
+    }
+    LOG_INF("DIAG n=100 executed_total=%u missed_delta=%u",
+            diag_executed, missed - diag_last_missed);
+    LOG_INF("DIAG reads mpu=%u lsm_acc=%u lsm_mag=%u adxl=%u",
+            timing[T_MPU].n, timing[T_LSM_ACC].n, timing[T_LSM_MAG].n, timing[T_ADXL].n);
+    LOG_INF("DIAG avg_us mpu=%u lsm_acc=%u lsm_mag=%u adxl=%u",
+            timing_avg(T_MPU), timing_avg(T_LSM_ACC), timing_avg(T_LSM_MAG), timing_avg(T_ADXL));
+    LOG_INF("DIAG max_us mpu=%u lsm_acc=%u lsm_mag=%u adxl=%u",
+            timing[T_MPU].max, timing[T_LSM_ACC].max, timing[T_LSM_MAG].max, timing[T_ADXL].max);
+    LOG_INF("DIAG dispatch_us avg=%u max=%u", timing_avg(T_DISPATCH), timing[T_DISPATCH].max);
+    LOG_INF("DIAG cycle_us avg=%u max=%u", timing_avg(T_CYCLE), timing[T_CYCLE].max);
+    LOG_INF("DIAG interval_us n=%u avg=%u max=%u", timing[T_INTERVAL].n,
+            timing_avg(T_INTERVAL), timing[T_INTERVAL].max);
+    LOG_INF("DIAG wake_late_us avg=%u max=%u", timing_avg(T_WAKE), timing[T_WAKE].max);
+    diag_last_missed = missed;
+    for (size_t i = 0; i < T_COUNT; i++) {
+        timing[i] = (struct timing_stat){0};
+    }
+}
+#else
+#define DIAG_BEGIN(name) do { } while (0)
+#define DIAG_END(slot, name) do { } while (0)
+#endif
+
 static bool configure_device(const struct device *dev, uint32_t mask)
 {
     enabled |= mask;
@@ -143,19 +204,35 @@ static void read_vector(const struct device *dev, enum sensor_channel channel,
 static void motion_collect(struct motion_sample *s)
 {
 #if defined(CONFIG_GDL_SENSOR_MPU6050)
+    DIAG_BEGIN(mpu_start);
     int ret = (ready & MOTION_BIT(MOTION_MPU_ACCEL)) ? sensor_sample_fetch(mpu) : -ENODEV;
     read_vector(mpu, SENSOR_CHAN_ACCEL_XYZ, MOTION_MPU_ACCEL, ret, false, s);
     read_vector(mpu, SENSOR_CHAN_GYRO_XYZ, MOTION_MPU_GYRO, ret, false, s);
+    if (ready & MOTION_BIT(MOTION_MPU_ACCEL)) {
+        DIAG_END(T_MPU, mpu_start);
+    }
 #endif
 #if defined(CONFIG_GDL_SENSOR_LSM303DLHC)
+    DIAG_BEGIN(acc_start);
     int accel_ret = (ready & MOTION_BIT(MOTION_LSM_ACCEL)) ? sensor_sample_fetch(lsm_accel) : -ENODEV;
     read_vector(lsm_accel, SENSOR_CHAN_ACCEL_XYZ, MOTION_LSM_ACCEL, accel_ret, false, s);
+    if (ready & MOTION_BIT(MOTION_LSM_ACCEL)) {
+        DIAG_END(T_LSM_ACC, acc_start);
+    }
+    DIAG_BEGIN(mag_start);
     int mag_ret = (ready & MOTION_BIT(MOTION_LSM_MAG)) ? fetch_lsm_mag() : -ENODEV;
     read_vector(lsm_mag, SENSOR_CHAN_MAGN_XYZ, MOTION_LSM_MAG, mag_ret, true, s);
+    if (ready & MOTION_BIT(MOTION_LSM_MAG)) {
+        DIAG_END(T_LSM_MAG, mag_start);
+    }
 #endif
 #if defined(CONFIG_GDL_SENSOR_ADXL345)
+    DIAG_BEGIN(adxl_start);
     int adxl_ret = (ready & MOTION_BIT(MOTION_ADXL_ACCEL)) ? sensor_sample_fetch(adxl) : -ENODEV;
     read_vector(adxl, SENSOR_CHAN_ACCEL_XYZ, MOTION_ADXL_ACCEL, adxl_ret, false, s);
+    if (ready & MOTION_BIT(MOTION_ADXL_ACCEL)) {
+        DIAG_END(T_ADXL, adxl_start);
+    }
 #endif
 }
 
@@ -165,10 +242,23 @@ static void motion_entry(void *a, void *b, void *c)
     int64_t next = k_uptime_get();
     uint32_t sequence = 0;
     for (;;) {
+        DIAG_BEGIN(cycle_start);
+#if defined(CONFIG_GDL_MOTION_BRINGUP_DIAG)
+        int64_t tick = k_uptime_ticks();
+        if (diag_executed != 0U) {
+            timing_add(T_INTERVAL, (uint32_t)k_ticks_to_us_floor64(tick - diag_previous_tick));
+        }
+        diag_previous_tick = tick;
+        int64_t late_ms = k_uptime_get() - next;
+        timing_add(T_WAKE, late_ms > 0 ? (uint32_t)(late_ms * 1000) : 0U);
+#endif
         struct motion_sample s = { .time_ms = (uint64_t)k_uptime_get(),
                                    .sequence = sequence++, .enabled = enabled };
         motion_collect(&s);
+        DIAG_BEGIN(dispatch_start);
         (void)sample_dispatcher_dispatch_motion(&s);
+        DIAG_END(T_DISPATCH, dispatch_start);
+        DIAG_END(T_CYCLE, cycle_start);
         if (s.sequence % 250U == 0U) {
             LOG_INF("Motion seq=%u enabled=0x%x valid=0x%x missed=%u errors=%u/%u/%u/%u/%u",
                     s.sequence, enabled, s.valid, missed, failures[0], failures[1],
@@ -178,6 +268,9 @@ static void motion_entry(void *a, void *b, void *c)
                     mag_retry_recovered, failures[MOTION_LSM_MAG]);
 #endif
         }
+#if defined(CONFIG_GDL_MOTION_BRINGUP_DIAG)
+        timing_report();
+#endif
         next += CONFIG_GDL_MOTION_PERIOD_MS;
         int64_t now = k_uptime_get();
         if (next <= now) {

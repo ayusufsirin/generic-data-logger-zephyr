@@ -30,6 +30,13 @@ config GDL_MOTION_PERIOD_MS
     range 10 60000
     depends on GDL_MOTION_SOURCE
 
+config GDL_MOTION_BRINGUP_DIAG
+    bool "Motion bring-up timing diagnostics"
+    depends on GDL_MOTION_SOURCE
+    help
+      Report timing statistics every 100 executed motion frames.
+      Keep disabled in normal builds.
+
 choice POWER_LOGGER_ADC_BACKEND
     depends on GDL_POWER_SOURCE
     prompt "ADC backend"
