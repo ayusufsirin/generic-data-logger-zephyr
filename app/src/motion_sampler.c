@@ -286,5 +286,5 @@ static void motion_entry(void *a, void *b, void *c)
 void motion_sampler_start(void)
 {
     k_thread_create(&motion_thread, motion_stack, K_THREAD_STACK_SIZEOF(motion_stack),
-                    motion_entry, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
+                    motion_entry, NULL, NULL, NULL, 3, 0, K_NO_WAIT);
 }

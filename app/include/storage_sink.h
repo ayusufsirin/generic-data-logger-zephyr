@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 int storage_sink_init(void);
+int storage_sink_wait_startup(void);
 int storage_sink_write(const struct power_sample *sample);
 int storage_sink_flush(void);
 int storage_sink_write_motion(const struct motion_sample *sample);
@@ -20,6 +21,7 @@ struct storage_sink_status {
 	bool mounted;
 	bool file_open;
 	uint32_t samples_written;
+    uint32_t samples_synced, not_recording, queue_high_water, write_errors, close_errors;
 	uint32_t queue_drops;
 	int last_error;
 };

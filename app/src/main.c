@@ -3,6 +3,7 @@
 #include "motion_sampler.h"
 #include "sample_dispatcher.h"
 #include "wifi_ap.h"
+#include "storage_sink.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -37,6 +38,7 @@ static void sampler_thread_entry(void *arg1, void *arg2, void *arg3)
 	ARG_UNUSED(arg2);
 	ARG_UNUSED(arg3);
 
+	int64_t next = k_uptime_get();
 	while (true) {
 		if (atomic_cas(&g_calibrate_request, 1, 0)) {
 			LOG_INF("Calibration requested via API");
@@ -55,7 +57,10 @@ static void sampler_thread_entry(void *arg1, void *arg2, void *arg3)
 			activity_led_pulse();
 		}
 
-		k_msleep(CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS);
+		next += CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS;
+        int64_t now = k_uptime_get();
+        if (next <= now) next += ((now - next) / CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS + 1) * CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS;
+        k_msleep((int32_t)(next - now));
 	}
 }
 
@@ -76,13 +81,10 @@ int main(void)
 		IS_ENABLED(CONFIG_POWER_LOGGER_REAL_ADC));
 #endif
 
+/* Never confirm a trial image before health validation. Remote DFU is
+ * intentionally disabled until the board's boot mode/slots are verified. */
 #if IS_ENABLED(CONFIG_IMG_MANAGER)
-	ret = boot_write_img_confirmed();
-	if (ret < 0) {
-		LOG_ERR("Failed to confirm image: %d", ret);
-	} else {
-		LOG_INF("Image confirmed (MCUboot)");
-	}
+    LOG_INF("Image confirmation managed externally; automatic confirmation disabled");
 #endif
 
 #if defined(CONFIG_GDL_POWER_SOURCE)
@@ -116,6 +118,9 @@ int main(void)
 		return 0;
 	}
 
+#if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
+    (void)storage_sink_wait_startup();
+#endif
 	ret = activity_led_init();
 	if (ret < 0) {
 		LOG_WRN("activity_led_init failed: %d", ret);
