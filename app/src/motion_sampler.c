@@ -1,5 +1,6 @@
 #include "motion_sampler.h"
 #include "motion_sample.h"
+#include "sample_dispatcher.h"
 #include <errno.h>
 #include <limits.h>
 #include <zephyr/device.h>
@@ -87,6 +88,7 @@ static void motion_entry(void *a, void *b, void *c)
         struct motion_sample s = { .time_ms = (uint64_t)k_uptime_get(),
                                    .sequence = sequence++, .enabled = enabled };
         motion_collect(&s);
+        (void)sample_dispatcher_dispatch_motion(&s);
         if (s.sequence % 250U == 0U) {
             LOG_INF("Motion seq=%u enabled=0x%x valid=0x%x missed=%u errors=%u/%u/%u/%u/%u",
                     s.sequence, enabled, s.valid, missed, failures[0], failures[1],

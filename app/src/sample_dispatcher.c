@@ -120,3 +120,14 @@ int sample_dispatcher_flush(void)
 
 	return first_error;
 }
+
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+int sample_dispatcher_dispatch_motion(const struct motion_sample *sample)
+{
+    if (!sample) return -EINVAL;
+#if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
+    (void)storage_sink_write_motion(sample);
+#endif
+    return 0;
+}
+#endif

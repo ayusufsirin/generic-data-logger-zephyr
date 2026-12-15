@@ -1,6 +1,8 @@
 #include "storage_sink.h"
 
 #include "format_utils.h"
+#include "measurement_record.h"
+#include <limits.h>
 #include "sample_dispatcher.h"
 #include "storage_fs.h"
 
@@ -21,119 +23,117 @@ LOG_MODULE_REGISTER(power_logger_storage_sink, LOG_LEVEL_INF);
 #define STORAGE_THREAD_STACK_SIZE 4096
 #define STORAGE_THREAD_PRIORITY   4
 
-K_MSGQ_DEFINE(storage_sink_queue, sizeof(struct power_sample),
+K_MSGQ_DEFINE(storage_sink_queue, sizeof(struct measurement_record),
 	      CONFIG_POWER_LOGGER_SD_QUEUE_DEPTH, 4);
 K_THREAD_STACK_DEFINE(storage_sink_thread_stack, STORAGE_THREAD_STACK_SIZE);
 static struct k_thread storage_sink_thread_data;
-static struct fs_file_t storage_log_file;
+struct log_stream {
+    struct fs_file_t file;
+    bool open;
+    uint32_t written;
+};
+static struct log_stream power_log;
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+static struct log_stream motion_log;
+#endif
+K_MUTEX_DEFINE(storage_io_lock);
 static bool storage_sink_started;
-static bool storage_sink_file_open;
 static bool storage_sink_ready;
-static uint32_t storage_sink_drop_count;
+static atomic_t storage_sink_drop_count;
 static uint32_t storage_sink_sample_count;
+static uint32_t storage_sink_write_errors;
 static int storage_sink_last_error;
 
-static int storage_write_all(const char *data, size_t len)
+static int storage_write_all(struct log_stream *stream, const char *data, size_t len)
 {
-	ssize_t written = fs_write(&storage_log_file, data, len);
-
-	if (written < 0) {
-		return (int)written;
-	}
-
-	return ((size_t)written == len) ? 0 : -EIO;
+    ssize_t written = fs_write(&stream->file, data, len);
+    if (written < 0) return (int)written;
+    return (size_t)written == len ? 0 : -EIO;
 }
 
-static int storage_write_header(void)
+static void close_stream(struct log_stream *stream)
 {
-	static const char header[] =
-		"time_ms,voltage_v,current_a,power_w,mah,wh,raw_current_mv,raw_voltage_mv\n";
-
-	return storage_write_all(header, sizeof(header) - 1);
+    if (stream->open) (void)storage_fs_close(&stream->file);
+    stream->open = false;
 }
-
 static void storage_sink_close_file(void)
 {
-	if (!storage_sink_file_open) {
-		return;
-	}
-
-	(void)storage_fs_close(&storage_log_file);
-	storage_sink_file_open = false;
-	storage_sink_ready = false;
+    close_stream(&power_log);
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    close_stream(&motion_log);
+#endif
+    storage_sink_ready = false;
 }
 
+/* Never append to an existing file: even a damaged index cannot mix sessions. */
+static int open_stream(struct log_stream *stream, bool motion)
+{
+    static const char header[] =
+        "time_ms,voltage_v,current_a,power_w,mah,wh,raw_current_mv,raw_voltage_mv\n";
+    const char *index_path = motion ? "/SD:/motion_index.txt" : "/SD:/log_index.txt";
+    const char *pattern = motion ? "/SD:/motion_%04d.csv" : "/SD:/log_%04d.csv";
+    char path[128];
+    struct fs_file_t idx_file;
+    struct fs_dirent stat;
+    int index = 1;
+    int ret = storage_fs_open(&idx_file, index_path, FS_O_READ);
+    if (ret == 0) {
+        char buf[16] = {0};
+        ssize_t n = fs_read(&idx_file, buf, sizeof(buf) - 1);
+        (void)storage_fs_close(&idx_file);
+        if (n > 0) {
+            long previous = strtol(buf, NULL, 10);
+            if (previous > 0 && previous < INT_MAX - 1) index = (int)previous + 1;
+        }
+    }
+    for (;;) {
+        snprintk(path, sizeof(path), pattern, index);
+        ret = storage_fs_stat(path, &stat);
+        if (ret == -ENOENT) break;
+        if (ret < 0) return ret;
+        if (index == INT_MAX) return -ENOSPC;
+        index++;
+    }
+    ret = storage_fs_open(&stream->file, path, FS_O_CREATE | FS_O_WRITE);
+    if (ret < 0) return ret;
+    stream->open = true;
+    stream->written = 0;
+    const char *schema = header;
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    if (motion) schema = motion_csv_header;
+#endif
+    ret = storage_write_all(stream, schema, strlen(schema));
+    if (ret == 0) ret = fs_sync(&stream->file);
+    if (ret < 0) { close_stream(stream); return ret; }
+    /* Index is a hint; directory collision checks remain authoritative. */
+    if (storage_fs_open(&idx_file, index_path, FS_O_CREATE | FS_O_WRITE) == 0) {
+        char buf[16];
+        int len = snprintk(buf, sizeof(buf), "%d", index);
+        (void)fs_write(&idx_file, buf, len);
+        (void)storage_fs_close(&idx_file);
+    }
+    LOG_INF("CSV sink opened: %s", path);
+    return 0;
+}
 static int storage_sink_open_log_file(void)
 {
-	struct fs_dirent stat;
-	bool write_header = false;
-	int ret;
-
-	ret = storage_fs_ensure_ready();
-	if (ret < 0) {
-		return ret;
-	}
-
-	int index = 1;
-	struct fs_file_t idx_file;
-	static char path_buf[128];
-	
-	snprintk(path_buf, sizeof(path_buf), "/SD:/log_index.txt");
-	ret = storage_fs_open(&idx_file, path_buf, FS_O_READ);
-	if (ret == 0) {
-		char buf[16] = {0};
-		fs_read(&idx_file, buf, sizeof(buf) - 1);
-		storage_fs_close(&idx_file);
-		index = atoi(buf) + 1;
-	}
-
-	ret = storage_fs_open(&idx_file, path_buf, FS_O_CREATE | FS_O_WRITE);
-	if (ret == 0) {
-		char buf[16];
-		int len = snprintk(buf, sizeof(buf), "%d", index);
-		fs_write(&idx_file, buf, len);
-		storage_fs_close(&idx_file);
-	}
-
-	snprintk(path_buf, sizeof(path_buf), "/SD:/log_%04d.csv", index);
-
-	ret = storage_fs_stat(path_buf, &stat);
-	if (ret == -ENOENT) {
-		write_header = true;
-	} else if ((ret == 0) && (stat.size == 0U)) {
-		write_header = true;
-	} else if (ret < 0) {
-		return ret;
-	}
-
-	ret = storage_fs_open(&storage_log_file, path_buf,
-			      FS_O_CREATE | FS_O_WRITE | FS_O_APPEND);
-	if (ret < 0) {
-		return ret;
-	}
-
-	storage_sink_file_open = true;
-
-	if (write_header) {
-		ret = storage_write_header();
-		if (ret < 0) {
-			storage_sink_close_file();
-			storage_fs_note_error(ret);
-			return ret;
-		}
-
-		ret = fs_sync(&storage_log_file);
-		if (ret < 0) {
-			storage_sink_close_file();
-			storage_fs_note_error(ret);
-			return ret;
-		}
-	}
-
-	storage_sink_ready = true;
-	storage_sink_last_error = 0;
-	LOG_INF("CSV sink opened: %s", path_buf);
-	return 0;
+    int ret = storage_fs_ensure_ready();
+    if (ret < 0) return ret;
+#if defined(CONFIG_GDL_POWER_SOURCE)
+    ret = open_stream(&power_log, false);
+    if (ret < 0) goto fail;
+#endif
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    ret = open_stream(&motion_log, true);
+    if (ret < 0) goto fail;
+#endif
+    storage_sink_ready = true;
+    storage_sink_last_error = 0;
+    return 0;
+fail:
+    storage_sink_close_file();
+    storage_fs_note_error(ret);
+    return ret;
 }
 
 static int storage_sink_write_sample(const struct power_sample *sample)
@@ -160,40 +160,48 @@ static int storage_sink_write_sample(const struct power_sample *sample)
 		return -ENOMEM;
 	}
 
-	ret = storage_write_all(line, (size_t)len);
+	ret = storage_write_all(&power_log, line, (size_t)len);
 	if (ret < 0) {
 		return ret;
 	}
 
-	storage_sink_sample_count++;
+    return 0;
+}
 
-	if ((CONFIG_POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES > 0) &&
-	    ((storage_sink_sample_count %
-	      CONFIG_POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES) == 0U)) {
-		ret = fs_sync(&storage_log_file);
-		if (ret < 0) {
-			return ret;
-		}
-	}
-
-	if ((CONFIG_POWER_LOGGER_SD_PROGRESS_EVERY_N_SAMPLES > 0) &&
-	    ((storage_sink_sample_count %
-	      CONFIG_POWER_LOGGER_SD_PROGRESS_EVERY_N_SAMPLES) == 0U)) {
-		LOG_INF("SD samples written: %lu",
-			(unsigned long)storage_sink_sample_count);
-
-		if (storage_sink_drop_count > 0U) {
-			LOG_WRN("SD queue drops: %lu",
-				(unsigned long)storage_sink_drop_count);
-		}
-	}
-
-	return 0;
+static int write_record(const struct measurement_record *record)
+{
+    struct log_stream *stream = &power_log;
+    int ret;
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    if (record->kind == MEASUREMENT_MOTION) {
+        char line[MOTION_CSV_MAX];
+        stream = &motion_log;
+        int len = motion_format_csv(line, sizeof(line), &record->data.motion);
+        ret = len < 0 ? len : storage_write_all(stream, line, (size_t)len);
+    } else
+#endif
+    {
+        ret = storage_sink_write_sample(&record->data.power);
+    }
+    if (ret < 0) return ret;
+    stream->written++;
+    storage_sink_sample_count++;
+    if (stream->written % CONFIG_POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES == 0U) {
+        ret = fs_sync(&stream->file);
+        if (ret < 0) return ret;
+    }
+#if CONFIG_POWER_LOGGER_SD_PROGRESS_EVERY_N_SAMPLES > 0
+    if (storage_sink_sample_count % CONFIG_POWER_LOGGER_SD_PROGRESS_EVERY_N_SAMPLES == 0U) {
+        LOG_INF("SD samples written: %lu drops=%ld errors=%lu", (unsigned long)storage_sink_sample_count,
+                (long)atomic_get(&storage_sink_drop_count), (unsigned long)storage_sink_write_errors);
+    }
+#endif
+    return 0;
 }
 
 static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 {
-	struct power_sample sample;
+	struct measurement_record sample;
 
 	ARG_UNUSED(arg1);
 	ARG_UNUSED(arg2);
@@ -209,7 +217,9 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 		}
 
 		if (!storage_sink_ready) {
+			k_mutex_lock(&storage_io_lock, K_FOREVER);
 			ret = storage_sink_open_log_file();
+			k_mutex_unlock(&storage_io_lock);
 			if (ret < 0) {
 				storage_sink_last_error = ret;
 				LOG_WRN("SD mount/open failed: %d", ret);
@@ -220,14 +230,18 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 		(void)k_msgq_get(&storage_sink_queue, &sample, K_FOREVER);
 
-		ret = storage_sink_write_sample(&sample);
+		if (atomic_get(&power_logger_sinks_suspended)) continue;
+        k_mutex_lock(&storage_io_lock, K_FOREVER);
+        ret = storage_sink_ready ? write_record(&sample) : -EIO;
 		if (ret < 0) {
 			storage_sink_last_error = ret;
+            storage_sink_write_errors++;
 			LOG_ERR("SD write failed: %d", ret);
 			storage_sink_close_file();
 			storage_fs_note_error(ret);
-			k_sleep(K_MSEC(CONFIG_POWER_LOGGER_SD_RETRY_DELAY_MS));
-		}
+        }
+        k_mutex_unlock(&storage_io_lock);
+        if (ret < 0) k_sleep(K_MSEC(CONFIG_POWER_LOGGER_SD_RETRY_DELAY_MS));
 	}
 }
 
@@ -251,38 +265,45 @@ int storage_sink_init(void)
 	return 0;
 }
 
+static int enqueue_record(const struct measurement_record *record)
+{
+    if (atomic_get(&power_logger_sinks_suspended)) return -EBUSY;
+    int ret = k_msgq_put(&storage_sink_queue, record, K_NO_WAIT);
+    if (ret < 0) atomic_inc(&storage_sink_drop_count);
+    return ret;
+}
 int storage_sink_write(const struct power_sample *sample)
 {
-	int ret;
-
-	if (sample == NULL) {
-		return -EINVAL;
-	}
-
-	ret = k_msgq_put(&storage_sink_queue, sample, K_NO_WAIT);
-	if (ret < 0) {
-		storage_sink_drop_count++;
-	}
-
-	return 0;
+    if (!sample) return -EINVAL;
+    struct measurement_record record = { .kind = MEASUREMENT_POWER, .data.power = *sample };
+    return enqueue_record(&record);
 }
-
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+int storage_sink_write_motion(const struct motion_sample *sample)
+{
+    if (!sample) return -EINVAL;
+    struct measurement_record record = { .kind = MEASUREMENT_MOTION, .data.motion = *sample };
+    return enqueue_record(&record);
+}
+#endif
 int storage_sink_flush(void)
 {
-	int ret;
-
-	if (!storage_sink_ready || !storage_sink_file_open) {
-		return 0;
-	}
-
-	ret = fs_sync(&storage_log_file);
-	if (ret < 0) {
-		storage_sink_last_error = ret;
-		storage_sink_close_file();
-		storage_fs_note_error(ret);
-	}
-
-	return ret;
+    int ret = 0;
+    k_mutex_lock(&storage_io_lock, K_FOREVER);
+    if (power_log.open) ret = fs_sync(&power_log.file);
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    if (motion_log.open) {
+        int motion_ret = fs_sync(&motion_log.file);
+        if (!ret) ret = motion_ret;
+    }
+#endif
+    if (ret < 0) {
+        storage_sink_last_error = ret;
+        storage_sink_close_file();
+        storage_fs_note_error(ret);
+    }
+    k_mutex_unlock(&storage_io_lock);
+    return ret;
 }
 
 int storage_sink_get_status(struct storage_sink_status *status)
@@ -301,9 +322,9 @@ int storage_sink_get_status(struct storage_sink_status *status)
 
 	status->ready = storage_sink_ready;
 	status->mounted = fs_status.mounted;
-	status->file_open = storage_sink_file_open;
+	status->file_open = storage_sink_ready;
 	status->samples_written = storage_sink_sample_count;
-	status->queue_drops = storage_sink_drop_count;
+	status->queue_drops = (uint32_t)atomic_get(&storage_sink_drop_count);
 	status->last_error = storage_sink_last_error;
 	return 0;
 }

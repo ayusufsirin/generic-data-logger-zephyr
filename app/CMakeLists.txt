@@ -23,7 +23,7 @@ if(CONFIG_GDL_POWER_SOURCE)
 endif()
 
 if(CONFIG_GDL_MOTION_SOURCE)
-  target_sources(app PRIVATE src/motion_sampler.c)
+  target_sources(app PRIVATE src/motion_sampler.c src/util/motion_format.c)
 endif()
 if(NOT CONFIG_GDL_POWER_SOURCE AND NOT CONFIG_GDL_MOTION_SOURCE)
   message(FATAL_ERROR "No measurement source selected")
