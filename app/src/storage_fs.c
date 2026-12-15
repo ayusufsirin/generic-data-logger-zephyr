@@ -17,7 +17,7 @@ static struct fs_mount_t mount = {
     .mnt_point = MOUNT_POINT, .flags = FS_MOUNT_FLAG_NO_FORMAT,
 };
 K_MUTEX_DEFINE(fs_lock);
-static bool mounted, remount;
+static bool mounted, remount, quiesced;
 static int last_error;
 static unsigned dirs;
 static struct { struct fs_file_t *file; char path[256]; } handles[MAX_HANDLES];
@@ -47,7 +47,21 @@ int storage_fs_init(void) { return 0; }
 int storage_fs_ensure_ready(void)
 {
     k_mutex_lock(&fs_lock, K_FOREVER);
+    quiesced = false;
     int ret = ready_locked();
+    k_mutex_unlock(&fs_lock);
+    return ret;
+}
+int storage_fs_quiesce(void)
+{
+    k_mutex_lock(&fs_lock, K_FOREVER);
+    quiesced = true;
+    int ret = count_locked() ? -EBUSY : 0;
+    if (!ret && mounted) {
+        ret = fs_unmount(&mount);
+        if (!ret) mounted = false;
+        else { last_error = ret; remount = true; }
+    }
     k_mutex_unlock(&fs_lock);
     return ret;
 }
@@ -55,7 +69,7 @@ int storage_fs_stat(const char *path, struct fs_dirent *entry)
 {
     if (!path || !entry) return -EINVAL;
     k_mutex_lock(&fs_lock, K_FOREVER);
-    int ret = mounted && !remount ? 0 : -ENODEV;
+    int ret = mounted && !remount && !quiesced ? 0 : -ENODEV;
     if (!ret) ret = fs_stat(path, entry);
     k_mutex_unlock(&fs_lock);
     return ret;
@@ -64,7 +78,7 @@ int storage_fs_open(struct fs_file_t *file, const char *path, fs_mode_t flags)
 {
     if (!file || !path || strlen(path) >= sizeof(handles[0].path)) return -EINVAL;
     k_mutex_lock(&fs_lock, K_FOREVER);
-    int ret = mounted && !remount ? 0 : -ENODEV;
+    int ret = mounted && !remount && !quiesced ? 0 : -ENODEV;
     int slot = -1;
     if (ret) goto out;
     for (unsigned i = 0; i < MAX_HANDLES; ++i) {
@@ -146,7 +160,7 @@ int storage_fs_sync(struct fs_file_t *file)
 int storage_fs_opendir(struct fs_dir_t *dir, const char *path)
 {
     k_mutex_lock(&fs_lock, K_FOREVER);
-    int ret = mounted && !remount ? 0 : -ENODEV;
+    int ret = mounted && !remount && !quiesced ? 0 : -ENODEV;
     if (!ret) { fs_dir_t_init(dir); ret = fs_opendir(dir, path); if (!ret) dirs++; }
     k_mutex_unlock(&fs_lock);
     return ret;
@@ -178,7 +192,7 @@ int storage_fs_get_status(struct storage_fs_status *status)
 {
     if (!status) return -EINVAL;
     if (k_mutex_lock(&fs_lock, K_NO_WAIT) < 0) return -EAGAIN;
-    *status = (struct storage_fs_status){ .ready = mounted && !remount,
+    *status = (struct storage_fs_status){ .ready = mounted && !remount && !quiesced,
         .mounted = mounted, .remount_requested = remount,
         .open_files = count_locked(), .last_error = last_error };
     k_mutex_unlock(&fs_lock);

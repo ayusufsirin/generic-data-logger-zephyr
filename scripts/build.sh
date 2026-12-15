@@ -86,6 +86,7 @@ if [[ -z "${EXTRA_CONF_FILE:-}" ]]; then
 fi
 
 EXTRA_DTC_OVERLAY_FILE="${EXTRA_DTC_OVERLAY_FILE:-overlays/${BOARD_SLUG}_real_adc.overlay.example}"
+if [[ -n "${GDL_EXTRA_CONF_FILE:-}" ]]; then EXTRA_CONF_FILE="$EXTRA_CONF_FILE;$GDL_EXTRA_CONF_FILE"; fi
 
 west build -s app -b "$BOARD" -d "$BUILD_DIR" -p always -- \
   -DEXTRA_CONF_FILE="$EXTRA_CONF_FILE" \

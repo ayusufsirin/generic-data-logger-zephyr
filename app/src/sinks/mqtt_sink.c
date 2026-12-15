@@ -33,7 +33,7 @@ K_THREAD_STACK_DEFINE(mqtt_sink_thread_stack, MQTT_THREAD_STACK_SIZE);
 static struct k_thread mqtt_sink_thread_data;
 static bool mqtt_sink_started;
 static atomic_t mqtt_sink_drop_count;
-static uint32_t mqtt_sink_publish_count;
+static atomic_t mqtt_sink_publish_count;
 
 static struct mqtt_client mqtt_client_ctx;
 static struct sockaddr_storage mqtt_broker;
@@ -44,9 +44,9 @@ static uint8_t mqtt_tx_buffer[MOTION_JSON_MAX + 256];
 #else
 static uint8_t mqtt_tx_buffer[512];
 #endif
-static bool mqtt_connected;
+static atomic_t mqtt_connected;
 static uint16_t mqtt_message_id = 1U;
-static int mqtt_sink_last_error;
+static atomic_t mqtt_sink_last_error;
 
 static void mqtt_prepare_fds(void)
 {
@@ -63,8 +63,8 @@ static void mqtt_event_handler(struct mqtt_client *const client,
 	switch (evt->type) {
 	case MQTT_EVT_CONNACK:
 		if (evt->result == 0) {
-			mqtt_connected = true;
-			mqtt_sink_last_error = 0;
+			atomic_set(&mqtt_connected, 1);
+			atomic_set(&mqtt_sink_last_error, 0);
 			LOG_INF("MQTT connected: %s:%d topic=%s",
 				CONFIG_POWER_LOGGER_MQTT_BROKER_IPV4,
 				CONFIG_POWER_LOGGER_MQTT_BROKER_PORT,
@@ -75,7 +75,7 @@ static void mqtt_event_handler(struct mqtt_client *const client,
 		break;
 	case MQTT_EVT_DISCONNECT:
 		LOG_WRN("MQTT disconnected: %d", evt->result);
-		mqtt_connected = false;
+		atomic_clear(&mqtt_connected);
 		break;
 	default:
 		break;
@@ -84,13 +84,13 @@ static void mqtt_event_handler(struct mqtt_client *const client,
 
 static void mqtt_disconnect_internal(void)
 {
-	if (mqtt_connected) {
+	if (atomic_get(&mqtt_connected)) {
 		(void)mqtt_disconnect(&mqtt_client_ctx, NULL);
 	} else if (mqtt_client_ctx.transport.tcp.sock >= 0) {
 		(void)mqtt_abort(&mqtt_client_ctx);
 	}
 
-	mqtt_connected = false;
+	atomic_clear(&mqtt_connected);
 	mqtt_client_ctx.transport.tcp.sock = -1;
 }
 
@@ -98,7 +98,7 @@ static int mqtt_wait_for_connack(void)
 {
 	int64_t deadline = k_uptime_get() + MQTT_CONNECT_TIMEOUT_MS;
 
-	while (!mqtt_connected && (k_uptime_get() < deadline)) {
+	while (!atomic_get(&mqtt_connected) && (k_uptime_get() < deadline)) {
 		int timeout_ms = (int)(deadline - k_uptime_get());
 		int ret;
 
@@ -128,7 +128,7 @@ static int mqtt_wait_for_connack(void)
 		}
 	}
 
-	return mqtt_connected ? 0 : -ETIMEDOUT;
+	return atomic_get(&mqtt_connected) ? 0 : -ETIMEDOUT;
 }
 
 static int mqtt_connect_broker(void)
@@ -138,7 +138,7 @@ static int mqtt_connect_broker(void)
 
 	memset(&mqtt_client_ctx, 0, sizeof(mqtt_client_ctx));
 	memset(&mqtt_broker, 0, sizeof(mqtt_broker));
-	mqtt_connected = false;
+	atomic_clear(&mqtt_connected);
 	mqtt_client_ctx.transport.tcp.sock = -1;
 
 	broker4->sin_family = AF_INET;
@@ -150,6 +150,7 @@ static int mqtt_connect_broker(void)
 	}
 
 	mqtt_client_init(&mqtt_client_ctx);
+    mqtt_client_ctx.transport.tcp.sock = -1;
 	mqtt_client_ctx.broker = &mqtt_broker;
 	mqtt_client_ctx.evt_cb = mqtt_event_handler;
 	mqtt_client_ctx.client_id.utf8 = (uint8_t *)CONFIG_POWER_LOGGER_MQTT_CLIENT_ID;
@@ -164,7 +165,7 @@ static int mqtt_connect_broker(void)
 
 	ret = mqtt_connect(&mqtt_client_ctx);
     if (ret != 0) {
-        mqtt_disconnect_internal();
+        mqtt_client_ctx.transport.tcp.sock = -1; /* upstream handles failure cleanup */
         return ret;
     }
 
@@ -183,7 +184,7 @@ static int mqtt_process_once(int timeout_ms)
 	int poll_timeout;
 	int ret;
 
-	if (!mqtt_connected) {
+	if (!atomic_get(&mqtt_connected)) {
 		return -ENOTCONN;
 	}
 
@@ -281,13 +282,13 @@ static int mqtt_publish_record(const struct measurement_record *record)
 		return ret;
 	}
 
-	mqtt_sink_publish_count++;
+	atomic_inc(&mqtt_sink_publish_count);
 	#if CONFIG_POWER_LOGGER_MQTT_PROGRESS_EVERY_N_SAMPLES > 0
     if (
-	    ((mqtt_sink_publish_count %
+	    ((atomic_get(&mqtt_sink_publish_count) %
 	      CONFIG_POWER_LOGGER_MQTT_PROGRESS_EVERY_N_SAMPLES) == 0U)) {
 		LOG_INF("MQTT samples published: %lu",
-			(unsigned long)mqtt_sink_publish_count);
+			(unsigned long)atomic_get(&mqtt_sink_publish_count));
 
 		if (atomic_get(&mqtt_sink_drop_count) > 0) {
 			LOG_WRN("MQTT queue drops: %lu",
@@ -312,9 +313,9 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 		if (atomic_get(&power_logger_sinks_suspended)) {
 			while (k_msgq_get(&mqtt_sink_queue, &sample, K_NO_WAIT) == 0) atomic_inc(&mqtt_sink_drop_count);
-			if (mqtt_connected) {
+			if (atomic_get(&mqtt_connected)) {
 				mqtt_disconnect(&mqtt_client_ctx, NULL);
-				mqtt_connected = false;
+				atomic_clear(&mqtt_connected);
 			}
 			k_sleep(K_MSEC(100));
 			continue;
@@ -323,7 +324,7 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 			ret = wifi_ap_start();
 			if (ret < 0) {
-				mqtt_sink_last_error = ret;
+				atomic_set(&mqtt_sink_last_error, ret);
 				LOG_WRN("Wi-Fi AP start failed: %d", ret);
 				k_sleep(K_MSEC(CONFIG_POWER_LOGGER_MQTT_RETRY_DELAY_MS));
 				continue;
@@ -331,13 +332,13 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 			ret = mqtt_connect_broker();
 			if (ret < 0) {
-				mqtt_sink_last_error = ret;
+				atomic_set(&mqtt_sink_last_error, ret);
 				LOG_WRN("MQTT connect failed: %d", ret);
 				k_sleep(K_MSEC(CONFIG_POWER_LOGGER_MQTT_RETRY_DELAY_MS));
 				continue;
 		}
 
-	while (mqtt_connected) {
+	while (atomic_get(&mqtt_connected)) {
 			if (atomic_get(&power_logger_sinks_suspended)) {
 				break;
 			}
@@ -346,7 +347,7 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 			if (ret == 0) {
 				ret = mqtt_publish_record(&sample);
 				if (ret < 0) {
-					mqtt_sink_last_error = ret;
+					atomic_set(&mqtt_sink_last_error, ret);
 					atomic_inc(&mqtt_sink_drop_count);
                     LOG_WRN("MQTT publish failed: %d", ret);
 					break;
@@ -355,7 +356,7 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 				/* Keep the connection serviced without stalling after each publish. */
 				ret = mqtt_process_once(0);
 				if (ret < 0) {
-					mqtt_sink_last_error = ret;
+					atomic_set(&mqtt_sink_last_error, ret);
 					LOG_WRN("MQTT connection lost: %d", ret);
 					break;
 				}
@@ -367,7 +368,7 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 			ret = mqtt_process_once(MQTT_POLL_INTERVAL_MS);
 			if (ret < 0) {
-				mqtt_sink_last_error = ret;
+				atomic_set(&mqtt_sink_last_error, ret);
 				LOG_WRN("MQTT connection lost: %d", ret);
 				break;
 			}
@@ -424,10 +425,10 @@ int mqtt_sink_get_status(struct mqtt_sink_status *status)
 		return -EINVAL;
 	}
 
-	status->connected = mqtt_connected;
-	status->published_samples = mqtt_sink_publish_count;
+	status->connected = atomic_get(&mqtt_connected);
+	status->published_samples = atomic_get(&mqtt_sink_publish_count);
 	status->queue_drops = (uint32_t)atomic_get(&mqtt_sink_drop_count);
-	status->last_error = mqtt_sink_last_error;
+	status->last_error = atomic_get(&mqtt_sink_last_error);
 	return 0;
 }
 

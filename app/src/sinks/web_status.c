@@ -8,7 +8,7 @@
 #include "wifi_ap.h"
 #include <errno.h>
 #include <string.h>
-#include <sys/time.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/http/service.h>
@@ -120,7 +120,7 @@ static int health_cb(struct http_client_ctx *client, enum http_transaction_statu
                      const struct http_request_ctx *req, struct http_response_ctx *res, void *data)
 {
     ARG_UNUSED(client); ARG_UNUSED(req); ARG_UNUSED(data);
-    static char body[640];
+    static char body[768];
     if (terminal(status)) return 0;
     struct storage_sink_status sd = {0}; struct mqtt_sink_status mqtt = {0};
 #if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
@@ -129,11 +129,11 @@ static int health_cb(struct http_client_ctx *client, enum http_transaction_statu
 #if IS_ENABLED(CONFIG_POWER_LOGGER_MQTT)
     (void)mqtt_sink_get_status(&mqtt);
 #endif
-    int n = snprintk(body,sizeof(body),"{\"uptime_ms\":%lld,\"sd\":{\"enabled\":%d,\"ready\":%d,\"written\":%lu,\"synced\":%lu,\"drops\":%lu,\"offline\":%lu,\"high_water\":%lu,\"write_errors\":%lu,\"close_errors\":%lu,\"last_error\":%d},\"mqtt\":{\"enabled\":%d,\"connected\":%d,\"published\":%lu,\"drops\":%lu,\"last_error\":%d},\"remote_update\":false}",
+    int n = snprintk(body,sizeof(body),"{\"uptime_ms\":%lld,\"sd\":{\"enabled\":%d,\"ready\":%d,\"written\":%lu,\"synced\":%lu,\"drops\":%lu,\"offline\":%lu,\"high_water\":%lu,\"write_errors\":%lu,\"close_errors\":%lu,\"failed_records\":%lu,\"uncommitted\":%lu,\"queue_used\":%lu,\"paused\":%d,\"last_error\":%d},\"mqtt\":{\"enabled\":%d,\"connected\":%d,\"published\":%lu,\"drops\":%lu,\"last_error\":%d},\"remote_update\":false}",
         (long long)k_uptime_get(),IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV),sd.ready,
         (unsigned long)sd.samples_written,(unsigned long)sd.samples_synced,(unsigned long)sd.queue_drops,
         (unsigned long)sd.not_recording,(unsigned long)sd.queue_high_water,(unsigned long)sd.write_errors,
-        (unsigned long)sd.close_errors,sd.last_error,IS_ENABLED(CONFIG_POWER_LOGGER_MQTT),mqtt.connected,
+        (unsigned long)sd.close_errors,(unsigned long)sd.failed_records,(unsigned long)sd.uncommitted,(unsigned long)sd.queue_used,sd.paused,sd.last_error,IS_ENABLED(CONFIG_POWER_LOGGER_MQTT),mqtt.connected,
         (unsigned long)mqtt.published_samples,(unsigned long)mqtt.queue_drops,mqtt.last_error);
     if (n < 0 || (size_t)n >= sizeof(body)) return -ENOMEM;
     reply(res, 200, body, (size_t)n); return 0;
@@ -149,7 +149,7 @@ static struct {
 } download;
 static int limit_send(struct http_client_ctx *client)
 {
-    struct timeval timeout = {.tv_sec = 3, .tv_usec = 0};
+    struct zsock_timeval timeout = {.tv_sec = 3, .tv_usec = 0};
     return zsock_setsockopt(client->fd, ZSOCK_SOL_SOCKET, ZSOCK_SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0 ? -errno : 0;
 }
 static int list_cb(struct http_client_ctx *client, enum http_transaction_status status,
@@ -213,24 +213,31 @@ static int download_cb(struct http_client_ctx *client, enum http_transaction_sta
     return 0;
 }
 #endif
-static int fallback_cb(struct http_client_ctx *client, enum http_transaction_status status,
-                       const struct http_request_ctx *req, struct http_response_ctx *res, void *data)
+static int probe_cb(struct http_client_ctx *client, enum http_transaction_status status,
+                    const struct http_request_ctx *req, struct http_response_ctx *res, void *data)
 {
-    ARG_UNUSED(req); ARG_UNUSED(data);
-    if (terminal(status)) return 0;
-    const char *url = (const char *)client->url_buffer;
-    if (!strcmp(url,"/generate_204") || !strcmp(url,"/gen_204") || !strcmp(url,"/hotspot-detect.html") ||
-        !strcmp(url,"/connecttest.txt") || !strcmp(url,"/ncsi.txt") || !strcmp(url,"/fwlink")) {
-        reply(res,302,"",0); res->headers=redirect_headers;res->header_count=ARRAY_SIZE(redirect_headers);return 0;
+    ARG_UNUSED(client); ARG_UNUSED(req); ARG_UNUSED(data);
+    if (!terminal(status)) {
+        reply(res,302,"",0);
+        res->headers=redirect_headers;res->header_count=ARRAY_SIZE(redirect_headers);
     }
-    error_reply(res,404);return 0;
+    return 0;
 }
 #define DYNAMIC_RESOURCE(name, methods, mime, handler) \
     static struct http_resource_detail_dynamic name = { \
        .common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC, .bitmask_of_supported_http_methods = methods, .content_type = mime}, \
        .cb = handler }
-DYNAMIC_RESOURCE(fallback,GET_ONLY,"application/octet-stream",fallback_cb);
-HTTP_SERVICE_DEFINE(gdl_http,NULL,&http_port,2,4,NULL,&fallback.common,NULL);
+HTTP_SERVICE_DEFINE(gdl_http,NULL,&http_port,2,4,NULL,NULL,NULL);
+#define PROBE(name,path) \
+    DYNAMIC_RESOURCE(name##_detail,GET_ONLY,"text/plain",probe_cb); \
+    HTTP_RESOURCE_DEFINE(name,gdl_http,path,&name##_detail)
+PROBE(probe204,"/generate_204");
+PROBE(probe204alias,"/gen_204");
+PROBE(probeapple,"/hotspot-detect.html");
+PROBE(probewindows,"/connecttest.txt");
+PROBE(probencsi,"/ncsi.txt");
+PROBE(probefw,"/fwlink");
+PROBE(proberedirect,"/redirect");
 DYNAMIC_RESOURCE(page,STATUS_METHODS,"text/html; charset=utf-8",page_cb);
 HTTP_RESOURCE_DEFINE(root_page,gdl_http,"/",&page);
 DYNAMIC_RESOURCE(index_alias,STATUS_METHODS,"text/html; charset=utf-8",page_cb);

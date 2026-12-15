@@ -19,6 +19,7 @@ struct storage_fs_status {
 
 int storage_fs_init(void);
 int storage_fs_ensure_ready(void);
+int storage_fs_quiesce(void);
 int storage_fs_stat(const char *path, struct fs_dirent *entry);
 int storage_fs_open(struct fs_file_t *file, const char *path, fs_mode_t flags);
 bool storage_fs_path_open(const char *path);

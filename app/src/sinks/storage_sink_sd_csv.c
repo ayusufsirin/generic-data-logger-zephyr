@@ -48,7 +48,8 @@ static atomic_t storage_sink_high_water;
 static atomic_t storage_sink_close_errors;
 static atomic_t storage_sink_failed_records;
 static atomic_t storage_sink_uncommitted;
-static atomic_t storage_sink_pause_requested, storage_sink_paused;
+enum { RECORDING_RUN, RECORDING_STOP_REQUESTED, RECORDING_STOPPED };
+static atomic_t storage_sink_state;
 static atomic_t storage_sink_inflight;
 static atomic_t storage_sink_pause_result;
 K_SEM_DEFINE(storage_pause_ack, 0, 1);
@@ -261,19 +262,22 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
     bool first = true;
     for (;;) {
         int ret;
-        if (atomic_get(&storage_sink_pause_requested) && !atomic_get(&storage_sink_inflight)) {
-            if (atomic_get(&storage_sink_paused)) { k_sleep(K_MSEC(100)); continue; }
+        atomic_val_t state = atomic_get(&storage_sink_state);
+        if (state == RECORDING_STOPPED) { k_sleep(K_MSEC(100)); continue; }
+        if (state == RECORDING_STOP_REQUESTED && !atomic_get(&storage_sink_inflight)) {
             if (!atomic_get(&storage_sink_ready) || !k_msgq_num_used_get(&storage_sink_queue)) {
                 k_mutex_lock(&storage_io_lock, K_FOREVER);
                 bool pending = k_msgq_num_used_get(&storage_sink_queue) != 0;
                 bool was_ready = atomic_get(&storage_sink_ready) != 0;
                 int close_ret = storage_sink_close_file();
+                int unmount_ret = storage_fs_quiesce();
+                if (!close_ret) close_ret = unmount_ret;
                 /* A failed/not-ready medium cannot acknowledge a durable drain. */
                 if (pending || !was_ready || atomic_get(&storage_sink_last_error)) {
                     if (!close_ret) close_ret = -EIO;
                 }
                 atomic_set(&storage_sink_pause_result, close_ret);
-                atomic_set(&storage_sink_paused, 1);
+                atomic_set(&storage_sink_state, RECORDING_STOPPED);
                 k_mutex_unlock(&storage_io_lock);
                 k_sem_give(&storage_pause_ack);
                 if (first) { k_sem_give(&storage_first_attempt); first = false; }
@@ -338,7 +342,7 @@ int storage_sink_init(void)
 static int enqueue_record(const struct measurement_record *record)
 {
     atomic_inc(&storage_sink_inflight);
-    if (atomic_get(&power_logger_sinks_suspended) || atomic_get(&storage_sink_pause_requested) || !atomic_get(&storage_sink_ready)) {
+    if (atomic_get(&power_logger_sinks_suspended) || atomic_get(&storage_sink_state) != RECORDING_RUN || !atomic_get(&storage_sink_ready)) {
         atomic_inc(&storage_sink_not_recording);
         atomic_dec(&storage_sink_inflight);
         return -EAGAIN;
@@ -374,11 +378,11 @@ int storage_sink_pause(void)
 {
     k_mutex_lock(&storage_control_lock, K_FOREVER);
     int ret;
-    if (atomic_get(&storage_sink_paused)) ret = atomic_get(&storage_sink_pause_result);
+    if (atomic_get(&storage_sink_state) == RECORDING_STOPPED) ret = atomic_get(&storage_sink_pause_result);
     else {
-        if (!atomic_get(&storage_sink_pause_requested)) {
+        if (atomic_get(&storage_sink_state) == RECORDING_RUN) {
             k_sem_reset(&storage_pause_ack);
-            atomic_set(&storage_sink_pause_requested, 1);
+            atomic_set(&storage_sink_state, RECORDING_STOP_REQUESTED);
         }
         ret = k_sem_take(&storage_pause_ack, K_SECONDS(5));
         if (!ret) ret = atomic_get(&storage_sink_pause_result);
@@ -390,11 +394,8 @@ int storage_sink_resume(void)
 {
     k_mutex_lock(&storage_control_lock, K_FOREVER);
     int ret = 0;
-    if (!atomic_get(&storage_sink_paused)) ret = -EBUSY;
-    else {
-        atomic_clear(&storage_sink_pause_requested);
-        atomic_clear(&storage_sink_paused);
-    }
+    if (atomic_get(&storage_sink_state) != RECORDING_STOPPED) ret = -EBUSY;
+    else atomic_set(&storage_sink_state, RECORDING_RUN);
     k_mutex_unlock(&storage_control_lock);
     return ret;
 }
@@ -442,7 +443,7 @@ int storage_sink_get_status(struct storage_sink_status *status)
     status->close_errors = atomic_get(&storage_sink_close_errors);
     status->failed_records = atomic_get(&storage_sink_failed_records);
     status->uncommitted = atomic_get(&storage_sink_uncommitted);
-    status->paused = atomic_get(&storage_sink_paused) != 0;
+    status->paused = atomic_get(&storage_sink_state) == RECORDING_STOPPED;
     status->queue_used = k_msgq_num_used_get(&storage_sink_queue);
 	status->queue_drops = (uint32_t)atomic_get(&storage_sink_drop_count);
 	status->last_error = atomic_get(&storage_sink_last_error);

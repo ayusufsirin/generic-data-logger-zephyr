@@ -9,7 +9,7 @@ static int cmd_stop(const struct shell *sh, size_t argc, char **argv)
 #if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
     int ret = storage_sink_pause();
     if (ret < 0) shell_error(sh,"Stop not acknowledged: %d; do not remove power",ret);
-    else shell_print(sh,"SD drained, synced and closed. Acquisition continues without SD recording.");
+    else shell_print(sh,"SD drained, synced, closed and unmounted. Acquisition continues without SD recording.");
     return ret;
 #else
     shell_error(sh,"SD disabled"); return -ENOTSUP;
