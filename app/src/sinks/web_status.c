@@ -38,6 +38,11 @@ static struct k_mutex web_status_lock;
 static bool web_status_started;
 static bool web_status_have_sample;
 static struct power_sample web_status_latest_sample;
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+static struct motion_sample web_status_latest_motion;
+static bool web_status_have_motion;
+#endif
+#define WEB_HAS_STORAGE (IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV) || IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS))
 
 struct web_request {
 	bool head_only;
@@ -57,21 +62,32 @@ static const char web_status_fallback_page[] =
 	"padding:12px;border-radius:12px;overflow:auto}code{font-family:ui-monospace,monospace}"
 	"</style></head><body><main><h1>Generic Data Logger</h1>"
 	"<p>SD dashboard files are not available yet. This built-in page is polling "
-	"<code>/status.json</code> directly.</p><pre id=\"status\">waiting...</pre>"
+	"<code>/status.json</code> directly.</p>"
+#if defined(CONFIG_GDL_POWER_SOURCE)
+    "<h2>Power</h2><pre id=\"status\">waiting...</pre>"
+#endif
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    "<h2>Motion</h2><pre id=\"motion\">waiting...</pre>"
+#endif
+#if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
 	"<div style=\"margin-top:20px;border-top:1px solid #d8ccb7;padding-top:20px\">"
 	"<strong>Upload new dashboard file:</strong><br><br>"
 	"<input type=\"file\" id=\"f\"> <button onclick=\"upload()\">Upload File</button>"
 	"<span id=\"upstat\" style=\"margin-left:10px\"></span>"
 	"</div>"
+#endif
+#if IS_ENABLED(CONFIG_IMG_MANAGER)
 	"<div style=\"margin-top:20px;border-top:1px solid #d8ccb7;padding-top:20px\">"
 	"<strong>Upload OTA Firmware (.bin):</strong><br><br>"
 	"<input type=\"file\" id=\"fw\"> <button onclick=\"upload_fw()\">Update Firmware</button>"
 	"<span id=\"fwstat\" style=\"margin-left:10px\"></span>"
 	"</div>"
-	"<script>async function update(){try{const r=await fetch('/status.json',{cache:'no-store'});"
-	"document.getElementById('status').textContent=JSON.stringify(await r.json(),null,2);}"
-	"catch(e){document.getElementById('status').textContent='request failed: '+e;}}"
-	"update();setInterval(update,1000);"
+	#endif
+    "<script>async function show(id,url){const e=document.getElementById(id);if(!e)return;"
+    "try{const r=await fetch(url,{cache:'no-store'});e.textContent=JSON.stringify(await r.json(),null,2);}"
+    "catch(err){e.textContent='request failed: '+err;}}"
+    "async function update(){await show('status','/status.json');await show('motion','/api/motion');}"
+    "update();setInterval(update,1000);"
 	"async function upload(){const f=document.getElementById('f').files[0];if(!f)return;"
 	"const s=document.getElementById('upstat');s.textContent='Uploading...';"
 	"try{const r=await fetch('/upload/'+encodeURIComponent(f.name),{method:'POST',body:f});"
@@ -336,6 +352,23 @@ static int web_status_send_status_json(int client_fd, bool head_only)
 					     body, (size_t)body_len, head_only, NULL);
 }
 
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+static int web_status_send_motion_json(int fd, bool head_only)
+{
+    struct motion_sample sample;
+    char body[MOTION_JSON_MAX];
+    k_mutex_lock(&web_status_lock, K_FOREVER);
+    bool have = web_status_have_motion;
+    sample = web_status_latest_motion;
+    k_mutex_unlock(&web_status_lock);
+    int len = have ? motion_format_json(body, sizeof(body), &sample) :
+              snprintk(body, sizeof(body), "{\"ready\":false}");
+    if (len < 0 || (size_t)len >= sizeof(body)) return -ENOMEM;
+    return web_status_send_body_response(fd, "HTTP/1.1 200 OK", "application/json", body,
+                                         (size_t)len, head_only, NULL);
+}
+#endif
+
 static int web_status_send_fallback_page(int client_fd, bool head_only)
 {
 	return web_status_send_body_response(client_fd, "HTTP/1.1 200 OK",
@@ -445,6 +478,7 @@ static int web_status_try_serve_sd_asset(int client_fd, const char *path, bool h
 #endif
 }
 
+#if WEB_HAS_STORAGE
 static int web_status_serve_log_file(int client_fd, const char *filename, bool head_only)
 {
 	struct fs_dirent entry;
@@ -525,7 +559,7 @@ static int web_status_send_logs_list(int client_fd)
 
 	bool first = true;
 	while (fs_readdir(&dirp, &entry) == 0 && entry.name[0] != 0) {
-		if (entry.type == FS_DIR_ENTRY_FILE && strncmp(entry.name, "log_", 4) == 0 && strstr(entry.name, ".csv") != NULL) {
+		if (entry.type == FS_DIR_ENTRY_FILE && (strncmp(entry.name, "log_", 4) == 0 || strncmp(entry.name, "motion_", 7) == 0) && strstr(entry.name, ".csv") != NULL) {
 			int len = snprintk(buf, sizeof(buf), "%s{\"name\":\"%s\",\"size\":%lu}", first ? "" : ",", entry.name, (unsigned long)entry.size);
 			first = false;
 			web_status_send_all(client_fd, buf, len);
@@ -536,6 +570,8 @@ static int web_status_send_logs_list(int client_fd)
 	web_status_send_all(client_fd, "]", 1);
 	return 0;
 }
+
+#endif
 
 static bool casecmp_prefix(const char *str, const char *prefix)
 {
@@ -632,6 +668,7 @@ static int web_status_process_upload_body(int client_fd, const char *initial_buf
 	return web_status_send_all(client_fd, response, sizeof(response) - 1);
 }
 
+#if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
 static int fs_write_cb(void *ctx, const void *data, size_t len, bool flush)
 {
 	struct fs_file_t *file = ctx;
@@ -643,6 +680,8 @@ static int fs_write_cb(void *ctx, const void *data, size_t len, bool flush)
 	}
 	return ((size_t)w == len) ? 0 : -EIO;
 }
+
+#endif
 
 static int web_status_handle_upload(int client_fd, const char *initial_buf,
 				    ssize_t initial_received, const char *filename)
@@ -760,11 +799,17 @@ static int web_status_handle_client(int client_fd)
 		} else if (strcmp(parsed.path, "/upload") == 0) {
 			return web_status_handle_upload(client_fd, request, received, "index.html");
 		} else if (strcmp(parsed.path, "/api/calibrate") == 0) {
-			power_logger_request_calibration();
+#if defined(CONFIG_GDL_POWER_SOURCE)
+            power_logger_request_calibration();
 			return web_status_send_body_response(client_fd,
 							     "HTTP/1.1 200 OK",
 							     "application/json",
 							     "{\"status\":\"ok\"}", 15, false, NULL);
+#else
+            static const char disabled[] = "{\"error\":\"power source disabled\"}";
+            return web_status_send_body_response(client_fd, "HTTP/1.1 404 Not Found", "application/json",
+                                                 disabled, sizeof(disabled) - 1, false, NULL);
+#endif
 		}
 #if IS_ENABLED(CONFIG_IMG_MANAGER)
 		if ((strcmp(parsed.path, "/firmware") == 0) ||
@@ -776,6 +821,7 @@ static int web_status_handle_client(int client_fd)
 	}
 
 	if (parsed.is_delete) {
+#if WEB_HAS_STORAGE
 		if (strncmp(parsed.path, "/api/logs/", 10) == 0) {
 			char path[256];
 			if (strchr(parsed.path + 10, '/') != NULL || strchr(parsed.path + 10, '\\') != NULL) {
@@ -785,14 +831,21 @@ static int web_status_handle_client(int client_fd)
 			fs_unlink(path);
 			return web_status_send_body_response(client_fd, "HTTP/1.1 200 OK", "application/json", "{\"status\":\"ok\"}", 15, false, NULL);
 		}
-		return web_status_send_redirect(client_fd, false);
-	}
+#endif
+        return web_status_send_redirect(client_fd, false);
+    }
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    if (strcmp(parsed.path, "/api/motion") == 0) {
+        return web_status_send_motion_json(client_fd, parsed.head_only);
+    }
+#endif
 
 	if ((strcmp(parsed.path, "/status.json") == 0) ||
 	    (strcmp(parsed.path, "/api/status") == 0)) {
 		return web_status_send_status_json(client_fd, parsed.head_only);
 	}
 
+	#if WEB_HAS_STORAGE
 	if (strcmp(parsed.path, "/api/logs") == 0) {
 		return web_status_send_logs_list(client_fd);
 	}
@@ -801,6 +854,7 @@ static int web_status_handle_client(int client_fd)
 		return web_status_serve_log_file(client_fd, parsed.path + 6, parsed.head_only);
 	}
 
+	#endif
 	if (web_status_is_probe_path(parsed.path)) {
 		return web_status_send_redirect(client_fd, parsed.head_only);
 	}
@@ -936,6 +990,17 @@ int web_status_update(const struct power_sample *sample)
 	return 0;
 }
 
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+int web_status_update_motion(const struct motion_sample *sample)
+{
+    if (!sample) return -EINVAL;
+    k_mutex_lock(&web_status_lock, K_FOREVER);
+    web_status_latest_motion = *sample;
+    web_status_have_motion = true;
+    k_mutex_unlock(&web_status_lock);
+    return 0;
+}
+#endif
 int web_status_flush(void)
 {
 	return 0;

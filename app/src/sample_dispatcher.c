@@ -131,6 +131,9 @@ int sample_dispatcher_dispatch_motion(const struct motion_sample *sample)
 #if IS_ENABLED(CONFIG_POWER_LOGGER_MQTT)
     (void)mqtt_sink_write_motion(sample);
 #endif
+#if IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS)
+    (void)web_status_update_motion(sample);
+#endif
     return 0;
 }
 #endif

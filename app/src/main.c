@@ -2,6 +2,7 @@
 #include "sampler.h"
 #include "motion_sampler.h"
 #include "sample_dispatcher.h"
+#include "wifi_ap.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -21,8 +22,6 @@ void power_logger_request_calibration(void)
 {
 	atomic_set(&g_calibrate_request, 1);
 }
-
-
 
 
 #define SAMPLER_THREAD_STACK_SIZE 3072
@@ -132,6 +131,10 @@ int main(void)
 	motion_sampler_start();
 #endif
 
+#if defined(CONFIG_POWER_LOGGER_WIFI_AP) && !defined(CONFIG_POWER_LOGGER_MQTT) && !defined(CONFIG_POWER_LOGGER_WEB_STATUS)
+    ret = wifi_ap_start();
+    if (ret < 0) LOG_ERR("Wi-Fi AP start failed: %d", ret);
+#endif
 	while (true) {
 		k_sleep(K_FOREVER);
 	}
