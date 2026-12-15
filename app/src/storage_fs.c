@@ -55,7 +55,7 @@ int storage_fs_stat(const char *path, struct fs_dirent *entry)
 {
     if (!path || !entry) return -EINVAL;
     k_mutex_lock(&fs_lock, K_FOREVER);
-    int ret = ready_locked();
+    int ret = mounted && !remount ? 0 : -ENODEV;
     if (!ret) ret = fs_stat(path, entry);
     k_mutex_unlock(&fs_lock);
     return ret;
@@ -64,7 +64,7 @@ int storage_fs_open(struct fs_file_t *file, const char *path, fs_mode_t flags)
 {
     if (!file || !path || strlen(path) >= sizeof(handles[0].path)) return -EINVAL;
     k_mutex_lock(&fs_lock, K_FOREVER);
-    int ret = ready_locked();
+    int ret = mounted && !remount ? 0 : -ENODEV;
     int slot = -1;
     if (ret) goto out;
     for (unsigned i = 0; i < MAX_HANDLES; ++i) {
@@ -122,6 +122,20 @@ ssize_t storage_fs_write(struct fs_file_t *file, const void *data, size_t size)
     k_mutex_unlock(&fs_lock);
     return ret;
 }
+off_t storage_fs_tell(struct fs_file_t *file)
+{
+    k_mutex_lock(&fs_lock, K_FOREVER);
+    off_t ret = fs_tell(file);
+    k_mutex_unlock(&fs_lock);
+    return ret;
+}
+int storage_fs_truncate(struct fs_file_t *file, off_t length)
+{
+    k_mutex_lock(&fs_lock, K_FOREVER);
+    int ret = fs_truncate(file, length);
+    k_mutex_unlock(&fs_lock);
+    return ret;
+}
 int storage_fs_sync(struct fs_file_t *file)
 {
     k_mutex_lock(&fs_lock, K_FOREVER);
@@ -132,7 +146,7 @@ int storage_fs_sync(struct fs_file_t *file)
 int storage_fs_opendir(struct fs_dir_t *dir, const char *path)
 {
     k_mutex_lock(&fs_lock, K_FOREVER);
-    int ret = ready_locked();
+    int ret = mounted && !remount ? 0 : -ENODEV;
     if (!ret) { fs_dir_t_init(dir); ret = fs_opendir(dir, path); if (!ret) dirs++; }
     k_mutex_unlock(&fs_lock);
     return ret;
@@ -163,7 +177,7 @@ void storage_fs_note_error(int error)
 int storage_fs_get_status(struct storage_fs_status *status)
 {
     if (!status) return -EINVAL;
-    k_mutex_lock(&fs_lock, K_FOREVER);
+    if (k_mutex_lock(&fs_lock, K_NO_WAIT) < 0) return -EAGAIN;
     *status = (struct storage_fs_status){ .ready = mounted && !remount,
         .mounted = mounted, .remount_requested = remount,
         .open_files = count_locked(), .last_error = last_error };

@@ -46,6 +46,13 @@ static atomic_t storage_sink_not_recording;
 static atomic_t storage_sink_synced;
 static atomic_t storage_sink_high_water;
 static atomic_t storage_sink_close_errors;
+static atomic_t storage_sink_failed_records;
+static atomic_t storage_sink_uncommitted;
+static atomic_t storage_sink_pause_requested, storage_sink_paused;
+static atomic_t storage_sink_inflight;
+static atomic_t storage_sink_pause_result;
+K_SEM_DEFINE(storage_pause_ack, 0, 1);
+K_MUTEX_DEFINE(storage_control_lock);
 static atomic_t storage_sink_drop_count;
 static atomic_t storage_sink_sample_count;
 static atomic_t storage_sink_write_errors;
@@ -53,9 +60,15 @@ static atomic_t storage_sink_last_error;
 
 static int storage_write_all(struct log_stream *stream, const char *data, size_t len)
 {
+    off_t start = storage_fs_tell(&stream->file);
+    if (start < 0) return (int)start;
     ssize_t written = storage_fs_write(&stream->file, data, len);
-    if (written < 0) return (int)written;
-    return (size_t)written == len ? 0 : -EIO;
+    if (written >= 0 && (size_t)written == len) return 0;
+    /* Best effort rollback to the last complete row; no claim of repair if
+     * the media itself fails. Never append another row to this file. */
+    int trim = storage_fs_truncate(&stream->file, start);
+    if (trim < 0) LOG_ERR("CSV partial row rollback failed: %d", trim);
+    return written < 0 ? (int)written : -EIO;
 }
 
 static int sync_stream(struct log_stream *stream)
@@ -75,11 +88,12 @@ static int close_stream(struct log_stream *stream)
     int ret = sync_stream(stream);
     int close_ret = storage_fs_close(&stream->file);
     stream->open = false;
+    if (stream->pending) atomic_add(&storage_sink_uncommitted, stream->pending);
     stream->pending = 0;
     if (close_ret < 0) atomic_inc(&storage_sink_close_errors);
     return ret < 0 ? ret : close_ret;
 }
-static void storage_sink_close_file(void)
+static int storage_sink_close_file(void)
 {
     atomic_clear(&storage_sink_ready);
     int ret = close_stream(&power_log);
@@ -88,6 +102,7 @@ static void storage_sink_close_file(void)
     if (!ret) ret = mret;
 #endif
     if (ret < 0) { atomic_set(&storage_sink_last_error, ret); storage_fs_note_error(ret); }
+    return ret;
 }
 
 /* Directory contents are authoritative, not a mutable index file. Only this
@@ -205,7 +220,7 @@ static int write_record(const struct measurement_record *record)
     {
         ret = storage_sink_write_sample(&record->data.power);
     }
-    if (ret < 0) return ret;
+    if (ret < 0) { atomic_inc(&storage_sink_failed_records); return ret; }
     stream->pending++;
     atomic_inc(&storage_sink_sample_count);
     if (gdl_sync_due(stream->pending, CONFIG_POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES,
@@ -246,6 +261,25 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
     bool first = true;
     for (;;) {
         int ret;
+        if (atomic_get(&storage_sink_pause_requested) && !atomic_get(&storage_sink_inflight)) {
+            if (atomic_get(&storage_sink_paused)) { k_sleep(K_MSEC(100)); continue; }
+            if (!atomic_get(&storage_sink_ready) || !k_msgq_num_used_get(&storage_sink_queue)) {
+                k_mutex_lock(&storage_io_lock, K_FOREVER);
+                bool pending = k_msgq_num_used_get(&storage_sink_queue) != 0;
+                bool was_ready = atomic_get(&storage_sink_ready) != 0;
+                int close_ret = storage_sink_close_file();
+                /* A failed/not-ready medium cannot acknowledge a durable drain. */
+                if (pending || !was_ready || atomic_get(&storage_sink_last_error)) {
+                    if (!close_ret) close_ret = -EIO;
+                }
+                atomic_set(&storage_sink_pause_result, close_ret);
+                atomic_set(&storage_sink_paused, 1);
+                k_mutex_unlock(&storage_io_lock);
+                k_sem_give(&storage_pause_ack);
+                if (first) { k_sem_give(&storage_first_attempt); first = false; }
+                continue;
+            }
+        }
         if (!atomic_get(&storage_sink_ready)) {
             k_mutex_lock(&storage_io_lock, K_FOREVER);
             ret = storage_sink_open_log_file();
@@ -303,8 +337,10 @@ int storage_sink_init(void)
 
 static int enqueue_record(const struct measurement_record *record)
 {
-    if (atomic_get(&power_logger_sinks_suspended) || !atomic_get(&storage_sink_ready)) {
+    atomic_inc(&storage_sink_inflight);
+    if (atomic_get(&power_logger_sinks_suspended) || atomic_get(&storage_sink_pause_requested) || !atomic_get(&storage_sink_ready)) {
         atomic_inc(&storage_sink_not_recording);
+        atomic_dec(&storage_sink_inflight);
         return -EAGAIN;
     }
     int ret = k_msgq_put(&storage_sink_queue, record, K_NO_WAIT);
@@ -315,6 +351,7 @@ static int enqueue_record(const struct measurement_record *record)
         while (depth > old && !atomic_cas(&storage_sink_high_water, old, depth))
             old = atomic_get(&storage_sink_high_water);
     }
+    atomic_dec(&storage_sink_inflight);
     return ret;
 }
 int storage_sink_write(const struct power_sample *sample)
@@ -331,6 +368,37 @@ int storage_sink_write_motion(const struct motion_sample *sample)
     return enqueue_record(&record);
 }
 #endif
+/* Local/physical maintenance only. New samples continue to other sinks.
+ * Timeout deliberately leaves admission stopped; resume after worker ACK. */
+int storage_sink_pause(void)
+{
+    k_mutex_lock(&storage_control_lock, K_FOREVER);
+    int ret;
+    if (atomic_get(&storage_sink_paused)) ret = atomic_get(&storage_sink_pause_result);
+    else {
+        if (!atomic_get(&storage_sink_pause_requested)) {
+            k_sem_reset(&storage_pause_ack);
+            atomic_set(&storage_sink_pause_requested, 1);
+        }
+        ret = k_sem_take(&storage_pause_ack, K_SECONDS(5));
+        if (!ret) ret = atomic_get(&storage_sink_pause_result);
+    }
+    k_mutex_unlock(&storage_control_lock);
+    return ret;
+}
+int storage_sink_resume(void)
+{
+    k_mutex_lock(&storage_control_lock, K_FOREVER);
+    int ret = 0;
+    if (!atomic_get(&storage_sink_paused)) ret = -EBUSY;
+    else {
+        atomic_clear(&storage_sink_pause_requested);
+        atomic_clear(&storage_sink_paused);
+    }
+    k_mutex_unlock(&storage_control_lock);
+    return ret;
+}
+
 int storage_sink_flush(void)
 {
     /* Sync only; callers must not treat this as a maintenance/drain ACK. */
@@ -372,6 +440,10 @@ int storage_sink_get_status(struct storage_sink_status *status)
     status->queue_high_water = atomic_get(&storage_sink_high_water);
     status->write_errors = atomic_get(&storage_sink_write_errors);
     status->close_errors = atomic_get(&storage_sink_close_errors);
+    status->failed_records = atomic_get(&storage_sink_failed_records);
+    status->uncommitted = atomic_get(&storage_sink_uncommitted);
+    status->paused = atomic_get(&storage_sink_paused) != 0;
+    status->queue_used = k_msgq_num_used_get(&storage_sink_queue);
 	status->queue_drops = (uint32_t)atomic_get(&storage_sink_drop_count);
 	status->last_error = atomic_get(&storage_sink_last_error);
 	return 0;

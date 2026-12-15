@@ -336,4 +336,11 @@ config POWER_LOGGER_WEB_STATUS_PORT
     depends on POWER_LOGGER_WEB_STATUS
     range 1 65535
 
+config GDL_LOCAL_MAINTENANCE
+    bool "Local serial shell maintenance commands"
+    default n
+    depends on SHELL && SHELL_BACKEND_SERIAL
+    help
+      Enable physical UART commands for record stop/start and zero calibration.
+
 endmenu

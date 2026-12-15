@@ -62,3 +62,7 @@ endif()
 if(CONFIG_POWER_LOGGER_WIFI_AP)
   target_sources(app PRIVATE src/wifi_ap.c)
 endif()
+
+if(CONFIG_GDL_LOCAL_MAINTENANCE)
+  target_sources(app PRIVATE src/maintenance.c)
+endif()
