@@ -301,6 +301,7 @@ config POWER_LOGGER_WEB_STATUS
     default n
     depends on NET_SOCKETS && POWER_LOGGER_WIFI_AP
     select HTTP_SERVER
+    select HTTP_SERVER_RESOURCE_WILDCARD
     help
       Serve a local dashboard and JSON status endpoint over the ESP32 AP.
 

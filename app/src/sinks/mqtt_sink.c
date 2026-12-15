@@ -48,25 +48,6 @@ static bool mqtt_connected;
 static uint16_t mqtt_message_id = 1U;
 static int mqtt_sink_last_error;
 
-#if defined(CONFIG_POWER_LOGGER_SD_CSV)
-static void mqtt_wait_for_storage_startup(void)
-{
-	int64_t deadline = k_uptime_get() + MQTT_SD_STARTUP_WAIT_MS;
-
-	while (k_uptime_get() < deadline) {
-		struct storage_sink_status status;
-
-		if (storage_sink_get_status(&status) == 0) {
-			if (status.ready || (status.last_error != 0)) {
-				break;
-			}
-		}
-
-		k_sleep(K_MSEC(100));
-	}
-}
-#endif
-
 static void mqtt_prepare_fds(void)
 {
 	mqtt_fds[0].fd = mqtt_client_ctx.transport.tcp.sock;
@@ -182,11 +163,12 @@ static int mqtt_connect_broker(void)
 	mqtt_client_ctx.keepalive = CONFIG_POWER_LOGGER_MQTT_KEEPALIVE_SEC;
 
 	ret = mqtt_connect(&mqtt_client_ctx);
-	if (ret != 0) {
-		return ret;
-	}
+    if (ret != 0) {
+        mqtt_disconnect_internal();
+        return ret;
+    }
 
-	mqtt_prepare_fds();
+    mqtt_prepare_fds();
 	ret = mqtt_wait_for_connack();
 	if (ret < 0) {
 		mqtt_disconnect_internal();
@@ -329,7 +311,7 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 		int ret;
 
 		if (atomic_get(&power_logger_sinks_suspended)) {
-			k_msgq_purge(&mqtt_sink_queue);
+			while (k_msgq_get(&mqtt_sink_queue, &sample, K_NO_WAIT) == 0) atomic_inc(&mqtt_sink_drop_count);
 			if (mqtt_connected) {
 				mqtt_disconnect(&mqtt_client_ctx, NULL);
 				mqtt_connected = false;
@@ -338,9 +320,6 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 			continue;
 		}
 
-#if defined(CONFIG_POWER_LOGGER_SD_CSV)
-		mqtt_wait_for_storage_startup();
-#endif
 
 			ret = wifi_ap_start();
 			if (ret < 0) {
@@ -368,7 +347,8 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 				ret = mqtt_publish_record(&sample);
 				if (ret < 0) {
 					mqtt_sink_last_error = ret;
-					LOG_WRN("MQTT publish failed: %d", ret);
+					atomic_inc(&mqtt_sink_drop_count);
+                    LOG_WRN("MQTT publish failed: %d", ret);
 					break;
 				}
 
@@ -413,7 +393,7 @@ int mqtt_sink_init(void)
 
 static int mqtt_enqueue(const struct measurement_record *record)
 {
-    if (atomic_get(&power_logger_sinks_suspended)) return -EBUSY;
+    if (atomic_get(&power_logger_sinks_suspended)) { atomic_inc(&mqtt_sink_drop_count); return -EBUSY; }
     int ret = k_msgq_put(&mqtt_sink_queue, record, K_NO_WAIT);
     if (ret < 0) atomic_inc(&mqtt_sink_drop_count);
     return ret;

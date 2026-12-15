@@ -8,6 +8,7 @@
 #include "wifi_ap.h"
 #include <errno.h>
 #include <string.h>
+#include <sys/time.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/http/service.h>
@@ -146,10 +147,10 @@ static struct {
 static struct {
     struct fs_file_t file; bool open; size_t remaining; int64_t deadline; char body[1024];
 } download;
-static void limit_send(struct http_client_ctx *client)
+static int limit_send(struct http_client_ctx *client)
 {
-    struct zsock_timeval timeout = {.tv_sec = 3, .tv_usec = 0};
-    (void)zsock_setsockopt(client->fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    struct timeval timeout = {.tv_sec = 3, .tv_usec = 0};
+    return zsock_setsockopt(client->fd, ZSOCK_SOL_SOCKET, ZSOCK_SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0 ? -errno : 0;
 }
 static int list_cb(struct http_client_ctx *client, enum http_transaction_status status,
                    const struct http_request_ctx *req, struct http_response_ctx *res, void *data)
@@ -162,13 +163,13 @@ static int list_cb(struct http_client_ctx *client, enum http_transaction_status 
     if (!listing.open) {
         if (storage_fs_opendir(&listing.dir,"/SD:") < 0) { error_reply(res,503); return 0; }
         listing.open = true; listing.first = true; listing.deadline = k_uptime_get()+10000;
-        limit_send(client); res->body = (const uint8_t *)"["; res->body_len = 1; return 0;
+        if (limit_send(client)<0) return -EIO; res->body = (const uint8_t *)"["; res->body_len = 1; return 0;
     }
     struct fs_dirent e;
     while (k_uptime_get() < listing.deadline) {
         int ret = storage_fs_readdir(&listing.dir,&e);
         if (ret < 0) return ret;
-        if (!e.name[0]) { reply(res,200,"]",1); return 0; }
+        if (!e.name[0]) { res->body=(const uint8_t *)"]"; res->body_len=1; res->final_chunk=true; return 0; }
         if (e.type != FS_DIR_ENTRY_FILE || !gdl_log_name(e.name)) continue;
         char path[64]; snprintk(path,sizeof(path),"/SD:/%s",e.name);
         if (storage_fs_path_open(path)) continue;
@@ -198,7 +199,7 @@ static int download_cb(struct http_client_ctx *client, enum http_transaction_sta
         if (ret < 0 || e.type != FS_DIR_ENTRY_FILE) return ret < 0 ? ret : -EINVAL;
         download.remaining = e.size;
         download.deadline = k_uptime_get()+120000;
-        limit_send(client);
+        if (limit_send(client)<0) return -EIO;
     }
     if (k_uptime_get() >= download.deadline) return -ETIMEDOUT;
     if (download.remaining == 0) {res->final_chunk = true; return 0;}
@@ -215,17 +216,9 @@ static int download_cb(struct http_client_ctx *client, enum http_transaction_sta
 static int fallback_cb(struct http_client_ctx *client, enum http_transaction_status status,
                        const struct http_request_ctx *req, struct http_response_ctx *res, void *data)
 {
-    if (terminal(status)) {
-#if HAS_STORAGE
-        return download_cb(client,status,req,res,data);
-#else
-        return 0;
-#endif
-    }
+    ARG_UNUSED(req); ARG_UNUSED(data);
+    if (terminal(status)) return 0;
     const char *url = (const char *)client->url_buffer;
-#if HAS_STORAGE
-    if (!strncmp(url,"/logs/",6)) return download_cb(client,status,req,res,data);
-#endif
     if (!strcmp(url,"/generate_204") || !strcmp(url,"/gen_204") || !strcmp(url,"/hotspot-detect.html") ||
         !strcmp(url,"/connecttest.txt") || !strcmp(url,"/ncsi.txt") || !strcmp(url,"/fwlink")) {
         reply(res,302,"",0); res->headers=redirect_headers;res->header_count=ARRAY_SIZE(redirect_headers);return 0;
@@ -255,6 +248,8 @@ HTTP_RESOURCE_DEFINE(health_status,gdl_http,"/api/health",&health);
 #if HAS_STORAGE
 DYNAMIC_RESOURCE(log_list,GET_ONLY,"application/json",list_cb);
 HTTP_RESOURCE_DEFINE(log_list_api,gdl_http,"/api/logs",&log_list);
+DYNAMIC_RESOURCE(log_download,GET_ONLY,"text/csv",download_cb);
+HTTP_RESOURCE_DEFINE(log_download_api,gdl_http,"/logs/*",&log_download);
 #endif
 int web_status_init(void)
 {
