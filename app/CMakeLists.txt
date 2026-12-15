@@ -51,6 +51,8 @@ endif()
 
 if(CONFIG_POWER_LOGGER_WEB_STATUS)
   target_sources(app PRIVATE src/sinks/web_status.c)
+  zephyr_linker_sources(SECTIONS sections-rom.ld)
+  zephyr_linker_section(NAME http_resource_desc_gdl_http KVMA RAM_REGION GROUP RODATA_REGION)
 endif()
 
 if(CONFIG_POWER_LOGGER_WEB_STATUS_CAPTIVE_DNS)

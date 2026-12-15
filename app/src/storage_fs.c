@@ -81,6 +81,16 @@ out:
     k_mutex_unlock(&fs_lock);
     return ret;
 }
+bool storage_fs_path_open(const char *path)
+{
+    bool found = false;
+    k_mutex_lock(&fs_lock, K_FOREVER);
+    for (unsigned i = 0; i < MAX_HANDLES; ++i) {
+        if (handles[i].file && !strcasecmp(handles[i].path, path)) { found = true; break; }
+    }
+    k_mutex_unlock(&fs_lock);
+    return found;
+}
 int storage_fs_close(struct fs_file_t *file)
 {
     k_mutex_lock(&fs_lock, K_FOREVER);

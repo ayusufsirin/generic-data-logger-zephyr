@@ -21,6 +21,7 @@ int storage_fs_init(void);
 int storage_fs_ensure_ready(void);
 int storage_fs_stat(const char *path, struct fs_dirent *entry);
 int storage_fs_open(struct fs_file_t *file, const char *path, fs_mode_t flags);
+bool storage_fs_path_open(const char *path);
 int storage_fs_close(struct fs_file_t *file);
 ssize_t storage_fs_read(struct fs_file_t *file, void *data, size_t size);
 ssize_t storage_fs_write(struct fs_file_t *file, const void *data, size_t size);

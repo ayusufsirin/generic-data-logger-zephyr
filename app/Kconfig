@@ -300,12 +300,13 @@ config POWER_LOGGER_WEB_STATUS
     bool "Enable local web status endpoint"
     default n
     depends on NET_SOCKETS && POWER_LOGGER_WIFI_AP
+    select HTTP_SERVER
     help
       Serve a local dashboard and JSON status endpoint over the ESP32 AP.
 
 config POWER_LOGGER_WEB_STATUS_SD_ASSETS
-    bool "Serve dashboard files from SD card"
-    default y
+    bool "Serve read-only dashboard assets from SD card"
+    default n
     depends on POWER_LOGGER_WEB_STATUS && FILE_SYSTEM
     help
       Serve `/`, `/index.html`, and other static dashboard files from the
