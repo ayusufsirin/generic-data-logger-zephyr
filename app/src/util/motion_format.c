@@ -51,3 +51,30 @@ int motion_format_csv(char *buf, size_t size, const struct motion_sample *s)
     append(&w, "\n");
     return w.error ? w.error : (int)w.used;
 }
+
+int motion_format_json(char *buf, size_t size, const struct motion_sample *s)
+{
+    static const char *const names[] = { "mpu6050_accel", "mpu6050_gyro",
+        "lsm303dlhc_accel", "lsm303dlhc_mag", "adxl345_accel" };
+    static const char *const units[] = { "m/s2", "rad/s", "m/s2", "uT", "m/s2" };
+    if (!buf || !size || !s) return -EINVAL;
+    struct writer w = {buf, size, 0, 0};
+    append(&w, "{\"time_ms\":%" PRIu64 ",\"sequence\":%" PRIu32 ",\"enabled_mask\":%" PRIu32
+           ",\"valid_mask\":%" PRIu32, s->time_ms, s->sequence, s->enabled, s->valid & s->enabled);
+    for (unsigned i = 0; i < MOTION_GROUP_COUNT; i++) {
+        if (!(s->enabled & MOTION_BIT(i))) continue;
+        append(&w, ",\"%s\":{\"unit\":\"%s\",", names[i], units[i]);
+        if (!(s->valid & MOTION_BIT(i))) {
+            append(&w, "\"valid\":false,\"time_ms\":null,\"xyz\":null}");
+            continue;
+        }
+        append(&w, "\"valid\":true,\"time_ms\":%" PRIu64 ",\"xyz\":[", s->groups[i].time_ms);
+        for (unsigned j = 0; j < 3; j++) {
+            if (j) append(&w, ",");
+            number(&w, s->groups[i].xyz[j]);
+        }
+        append(&w, "]}");
+    }
+    append(&w, "}");
+    return w.error ? w.error : (int)w.used;
+}

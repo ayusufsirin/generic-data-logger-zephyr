@@ -1,6 +1,7 @@
 #include "mqtt_sink.h"
 
 #include "format_utils.h"
+#include "measurement_record.h"
 #include "sample_dispatcher.h"
 #include "wifi_ap.h"
 #if defined(CONFIG_POWER_LOGGER_SD_CSV)
@@ -26,19 +27,23 @@ LOG_MODULE_REGISTER(power_logger_mqtt_sink, LOG_LEVEL_INF);
 #define MQTT_POLL_INTERVAL_MS    250
 #define MQTT_SD_STARTUP_WAIT_MS  2000
 
-K_MSGQ_DEFINE(mqtt_sink_queue, sizeof(struct power_sample),
+K_MSGQ_DEFINE(mqtt_sink_queue, sizeof(struct measurement_record),
 	      CONFIG_POWER_LOGGER_MQTT_QUEUE_DEPTH, 4);
 K_THREAD_STACK_DEFINE(mqtt_sink_thread_stack, MQTT_THREAD_STACK_SIZE);
 static struct k_thread mqtt_sink_thread_data;
 static bool mqtt_sink_started;
-static uint32_t mqtt_sink_drop_count;
+static atomic_t mqtt_sink_drop_count;
 static uint32_t mqtt_sink_publish_count;
 
 static struct mqtt_client mqtt_client_ctx;
 static struct sockaddr_storage mqtt_broker;
 static struct zsock_pollfd mqtt_fds[1];
 static uint8_t mqtt_rx_buffer[512];
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+static uint8_t mqtt_tx_buffer[MOTION_JSON_MAX + 256];
+#else
 static uint8_t mqtt_tx_buffer[512];
+#endif
 static bool mqtt_connected;
 static uint16_t mqtt_message_id = 1U;
 static int mqtt_sink_last_error;
@@ -232,14 +237,19 @@ static int mqtt_process_once(int timeout_ms)
 	return 0;
 }
 
-static int mqtt_publish_sample(const struct power_sample *sample)
+static int mqtt_publish_record(const struct measurement_record *record)
 {
+    const struct power_sample *sample = &record->data.power;
 	char voltage_v[24];
 	char current_a[24];
 	char power_w[24];
 	char mah[24];
 	char wh[24];
-	char payload[256];
+	#if defined(CONFIG_GDL_MOTION_SOURCE)
+    char payload[MOTION_JSON_MAX];
+#else
+    char payload[256];
+#endif
 	struct mqtt_publish_param param = { 0 };
 	struct mqtt_topic topic = {
 		.topic = {
@@ -251,6 +261,14 @@ static int mqtt_publish_sample(const struct power_sample *sample)
 	int len;
 	int ret;
 
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    if (record->kind == MEASUREMENT_MOTION) {
+        topic.topic.utf8 = (uint8_t *)CONFIG_GDL_MOTION_MQTT_TOPIC;
+        topic.topic.size = strlen(CONFIG_GDL_MOTION_MQTT_TOPIC);
+        len = motion_format_json(payload, sizeof(payload), &record->data.motion);
+    } else
+#endif
+    {
 	format_float_3(voltage_v, sizeof(voltage_v), sample->voltage_v);
 	format_float_3(current_a, sizeof(current_a), sample->current_a);
 	format_float_3(power_w, sizeof(power_w), sample->power_w);
@@ -263,6 +281,8 @@ static int mqtt_publish_sample(const struct power_sample *sample)
 		       "\"raw_current_mv\":%ld,\"raw_voltage_mv\":%ld}",
 		       sample->time_ms, voltage_v, current_a, power_w, mah, wh,
 		       (long)sample->raw_current_mv, (long)sample->raw_voltage_mv);
+    }
+
 	if ((len <= 0) || ((size_t)len >= sizeof(payload))) {
 		return -ENOMEM;
 	}
@@ -280,24 +300,26 @@ static int mqtt_publish_sample(const struct power_sample *sample)
 	}
 
 	mqtt_sink_publish_count++;
-	if ((CONFIG_POWER_LOGGER_MQTT_PROGRESS_EVERY_N_SAMPLES > 0) &&
+	#if CONFIG_POWER_LOGGER_MQTT_PROGRESS_EVERY_N_SAMPLES > 0
+    if (
 	    ((mqtt_sink_publish_count %
 	      CONFIG_POWER_LOGGER_MQTT_PROGRESS_EVERY_N_SAMPLES) == 0U)) {
 		LOG_INF("MQTT samples published: %lu",
 			(unsigned long)mqtt_sink_publish_count);
 
-		if (mqtt_sink_drop_count > 0U) {
+		if (atomic_get(&mqtt_sink_drop_count) > 0) {
 			LOG_WRN("MQTT queue drops: %lu",
-				(unsigned long)mqtt_sink_drop_count);
+				(unsigned long)atomic_get(&mqtt_sink_drop_count));
 		}
 	}
 
+#endif
 	return 0;
 }
 
 static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 {
-	struct power_sample sample;
+	struct measurement_record sample;
 
 	ARG_UNUSED(arg1);
 	ARG_UNUSED(arg2);
@@ -343,7 +365,7 @@ static void mqtt_sink_thread_entry(void *arg1, void *arg2, void *arg3)
 
 			ret = k_msgq_get(&mqtt_sink_queue, &sample, K_NO_WAIT);
 			if (ret == 0) {
-				ret = mqtt_publish_sample(&sample);
+				ret = mqtt_publish_record(&sample);
 				if (ret < 0) {
 					mqtt_sink_last_error = ret;
 					LOG_WRN("MQTT publish failed: %d", ret);
@@ -389,21 +411,27 @@ int mqtt_sink_init(void)
 	return 0;
 }
 
+static int mqtt_enqueue(const struct measurement_record *record)
+{
+    if (atomic_get(&power_logger_sinks_suspended)) return -EBUSY;
+    int ret = k_msgq_put(&mqtt_sink_queue, record, K_NO_WAIT);
+    if (ret < 0) atomic_inc(&mqtt_sink_drop_count);
+    return ret;
+}
 int mqtt_sink_write(const struct power_sample *sample)
 {
-	int ret;
-
-	if (sample == NULL) {
-		return -EINVAL;
-	}
-
-	ret = k_msgq_put(&mqtt_sink_queue, sample, K_NO_WAIT);
-	if (ret < 0) {
-		mqtt_sink_drop_count++;
-	}
-
-	return 0;
+    if (!sample) return -EINVAL;
+    struct measurement_record record = { .kind = MEASUREMENT_POWER, .data.power = *sample };
+    return mqtt_enqueue(&record);
 }
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+int mqtt_sink_write_motion(const struct motion_sample *sample)
+{
+    if (!sample) return -EINVAL;
+    struct measurement_record record = { .kind = MEASUREMENT_MOTION, .data.motion = *sample };
+    return mqtt_enqueue(&record);
+}
+#endif
 
 int mqtt_sink_flush(void)
 {
@@ -418,7 +446,7 @@ int mqtt_sink_get_status(struct mqtt_sink_status *status)
 
 	status->connected = mqtt_connected;
 	status->published_samples = mqtt_sink_publish_count;
-	status->queue_drops = mqtt_sink_drop_count;
+	status->queue_drops = (uint32_t)atomic_get(&mqtt_sink_drop_count);
 	status->last_error = mqtt_sink_last_error;
 	return 0;
 }

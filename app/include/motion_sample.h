@@ -22,7 +22,7 @@ struct motion_sample {
 };
 #define MOTION_BIT(id) (1U << (id))
 #define MOTION_CSV_MAX 512
-#define MOTION_JSON_MAX 768
+#define MOTION_JSON_MAX 1024
 int motion_format_csv(char *buf, size_t size, const struct motion_sample *sample);
 int motion_format_json(char *buf, size_t size, const struct motion_sample *sample);
 extern const char motion_csv_header[];

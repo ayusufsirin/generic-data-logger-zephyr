@@ -217,7 +217,7 @@ config POWER_LOGGER_MQTT
     default n
     depends on MQTT_LIB && POWER_LOGGER_WIFI_AP
     help
-      Publish each sampled power frame over MQTT through the ESP32 AP.
+      Publish enabled measurement records over MQTT through the ESP32 AP.
 
 config POWER_LOGGER_MQTT_QUEUE_DEPTH
     int "MQTT sink queue depth"
@@ -251,6 +251,11 @@ config POWER_LOGGER_MQTT_TOPIC
     string "MQTT topic"
     default "power/sample"
     depends on POWER_LOGGER_MQTT
+
+config GDL_MOTION_MQTT_TOPIC
+    string "Motion MQTT topic"
+    default "motion/sample"
+    depends on POWER_LOGGER_MQTT && GDL_MOTION_SOURCE
 
 config POWER_LOGGER_MQTT_CLIENT_ID
     string "MQTT client id"

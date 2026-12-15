@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "power_sample.h"
+#include "motion_sample.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,6 +13,7 @@ extern "C" {
 int mqtt_sink_init(void);
 int mqtt_sink_write(const struct power_sample *sample);
 int mqtt_sink_flush(void);
+int mqtt_sink_write_motion(const struct motion_sample *sample);
 
 struct mqtt_sink_status {
 	bool connected;
