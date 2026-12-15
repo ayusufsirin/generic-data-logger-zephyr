@@ -454,7 +454,7 @@ static int web_status_try_serve_sd_asset(int client_fd, const char *path, bool h
 	}
 
 	while (true) {
-		ssize_t read_len = fs_read(&file, buf, sizeof(buf));
+		ssize_t read_len = storage_fs_read(&file, buf, sizeof(buf));
 
 		if (read_len < 0) {
 			storage_fs_note_error((int)read_len);
@@ -517,7 +517,7 @@ static int web_status_serve_log_file(int client_fd, const char *filename, bool h
 	}
 
 	while (true) {
-		ssize_t read_len = fs_read(&file, buf, sizeof(buf));
+		ssize_t read_len = storage_fs_read(&file, buf, sizeof(buf));
 
 		if (read_len < 0) {
 			storage_fs_note_error((int)read_len);
@@ -548,24 +548,24 @@ static int web_status_send_logs_list(int client_fd)
 	int ret;
 
 	fs_dir_t_init(&dirp);
-	ret = fs_opendir(&dirp, "/SD:");
+	ret = storage_fs_opendir(&dirp, "/SD:");
 	if (ret < 0) {
 		return web_status_send_body_response(client_fd, "HTTP/1.1 500 Error", "application/json", "[]", 2, false, NULL);
 	}
 
 	const char headers[] = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n[";
 	ret = web_status_send_all(client_fd, headers, sizeof(headers) - 1);
-	if (ret < 0) { fs_closedir(&dirp); return ret; }
+	if (ret < 0) { storage_fs_closedir(&dirp); return ret; }
 
 	bool first = true;
-	while (fs_readdir(&dirp, &entry) == 0 && entry.name[0] != 0) {
+	while (storage_fs_readdir(&dirp, &entry) == 0 && entry.name[0] != 0) {
 		if (entry.type == FS_DIR_ENTRY_FILE && (strncmp(entry.name, "log_", 4) == 0 || strncmp(entry.name, "motion_", 7) == 0) && strstr(entry.name, ".csv") != NULL) {
 			int len = snprintk(buf, sizeof(buf), "%s{\"name\":\"%s\",\"size\":%lu}", first ? "" : ",", entry.name, (unsigned long)entry.size);
 			first = false;
 			web_status_send_all(client_fd, buf, len);
 		}
 	}
-	fs_closedir(&dirp);
+	storage_fs_closedir(&dirp);
 
 	web_status_send_all(client_fd, "]", 1);
 	return 0;
@@ -674,7 +674,7 @@ static int fs_write_cb(void *ctx, const void *data, size_t len, bool flush)
 	struct fs_file_t *file = ctx;
 	ARG_UNUSED(flush);
 
-	ssize_t w = fs_write(file, data, len);
+	ssize_t w = storage_fs_write(file, data, len);
 	if (w < 0) {
 		return (int)w;
 	}

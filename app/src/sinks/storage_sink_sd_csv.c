@@ -46,7 +46,7 @@ static int storage_sink_last_error;
 
 static int storage_write_all(struct log_stream *stream, const char *data, size_t len)
 {
-    ssize_t written = fs_write(&stream->file, data, len);
+    ssize_t written = storage_fs_write(&stream->file, data, len);
     if (written < 0) return (int)written;
     return (size_t)written == len ? 0 : -EIO;
 }
@@ -79,7 +79,7 @@ static int open_stream(struct log_stream *stream, bool motion)
     int ret = storage_fs_open(&idx_file, index_path, FS_O_READ);
     if (ret == 0) {
         char buf[16] = {0};
-        ssize_t n = fs_read(&idx_file, buf, sizeof(buf) - 1);
+        ssize_t n = storage_fs_read(&idx_file, buf, sizeof(buf) - 1);
         (void)storage_fs_close(&idx_file);
         if (n > 0) {
             long previous = strtol(buf, NULL, 10);
@@ -103,13 +103,13 @@ static int open_stream(struct log_stream *stream, bool motion)
     if (motion) schema = motion_csv_header;
 #endif
     ret = storage_write_all(stream, schema, strlen(schema));
-    if (ret == 0) ret = fs_sync(&stream->file);
+    if (ret == 0) ret = storage_fs_sync(&stream->file);
     if (ret < 0) { close_stream(stream); return ret; }
     /* Index is a hint; directory collision checks remain authoritative. */
     if (storage_fs_open(&idx_file, index_path, FS_O_CREATE | FS_O_WRITE) == 0) {
         char buf[16];
         int len = snprintk(buf, sizeof(buf), "%d", index);
-        (void)fs_write(&idx_file, buf, len);
+        (void)storage_fs_write(&idx_file, buf, len);
         (void)storage_fs_close(&idx_file);
     }
     LOG_INF("CSV sink opened: %s", path);
@@ -187,7 +187,7 @@ static int write_record(const struct measurement_record *record)
     stream->written++;
     storage_sink_sample_count++;
     if (stream->written % CONFIG_POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES == 0U) {
-        ret = fs_sync(&stream->file);
+        ret = storage_fs_sync(&stream->file);
         if (ret < 0) return ret;
     }
 #if CONFIG_POWER_LOGGER_SD_PROGRESS_EVERY_N_SAMPLES > 0
@@ -290,10 +290,10 @@ int storage_sink_flush(void)
 {
     int ret = 0;
     k_mutex_lock(&storage_io_lock, K_FOREVER);
-    if (power_log.open) ret = fs_sync(&power_log.file);
+    if (power_log.open) ret = storage_fs_sync(&power_log.file);
 #if defined(CONFIG_GDL_MOTION_SOURCE)
     if (motion_log.open) {
-        int motion_ret = fs_sync(&motion_log.file);
+        int motion_ret = storage_fs_sync(&motion_log.file);
         if (!ret) ret = motion_ret;
     }
 #endif
