@@ -49,6 +49,9 @@ if(CONFIG_POWER_LOGGER_MQTT)
   target_sources(app PRIVATE src/sinks/mqtt_sink.c)
 endif()
 
+if(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS)
+  message(FATAL_ERROR "Legacy SD-hosted dashboard disabled in reliability candidate; embedded read-only dashboard is supported")
+endif()
 if(CONFIG_POWER_LOGGER_WEB_STATUS)
   target_sources(app PRIVATE src/sinks/web_status.c)
   zephyr_linker_sources(SECTIONS sections-rom.ld)
@@ -65,4 +68,8 @@ endif()
 
 if(CONFIG_GDL_LOCAL_MAINTENANCE)
   target_sources(app PRIVATE src/maintenance.c)
+endif()
+
+if(CONFIG_GDL_PROGRESS_WATCHDOG)
+  target_sources(app PRIVATE src/health_monitor.c)
 endif()

@@ -310,9 +310,9 @@ config POWER_LOGGER_WEB_STATUS_SD_ASSETS
     default n
     depends on POWER_LOGGER_WEB_STATUS && FILE_SYSTEM
     help
-      Serve `/`, `/index.html`, and other static dashboard files from the
-      mounted SD card to keep the MCU flash footprint small. A small built-in
-      fallback page is still available when the card is missing.
+      Legacy option retained for config compatibility. The reliability
+      candidate rejects this option: only the embedded read-only dashboard
+      is supported until secure asset deployment is qualified.
 
 config POWER_LOGGER_WEB_STATUS_FS_ROOT
     string "Dashboard filesystem root"
@@ -342,5 +342,13 @@ config GDL_LOCAL_MAINTENANCE
     depends on SHELL && SHELL_BACKEND_SERIAL
     help
       Enable physical UART commands for record stop/start and zero calibration.
+
+config GDL_PROGRESS_WATCHDOG
+    bool "Observe sampler task progress using native Task Watchdog"
+    default n
+    select TASK_WDT
+    help
+      Report a stalled sampling thread. Does not reboot or mask failures.
+      Enable only in validation builds until fault tests establish recovery policy.
 
 endmenu

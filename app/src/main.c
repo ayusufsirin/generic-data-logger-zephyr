@@ -4,6 +4,7 @@
 #include "sample_dispatcher.h"
 #include "wifi_ap.h"
 #include "storage_sink.h"
+#include "health_monitor.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -39,6 +40,7 @@ static void sampler_thread_entry(void *arg1, void *arg2, void *arg3)
 	ARG_UNUSED(arg3);
 
 	int64_t next = k_uptime_get();
+    int watchdog_channel = health_monitor_watch(30000, "power");
 	while (true) {
 		if (atomic_cas(&g_calibrate_request, 1, 0)) {
 			LOG_INF("Calibration requested via API");
@@ -57,7 +59,8 @@ static void sampler_thread_entry(void *arg1, void *arg2, void *arg3)
 			activity_led_pulse();
 		}
 
-		next += CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS;
+		health_monitor_feed(watchdog_channel);
+        next += CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS;
         int64_t now = k_uptime_get();
         if (next <= now) next += ((now - next) / CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS + 1) * CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS;
         k_msleep((int32_t)(next - now));
@@ -74,6 +77,8 @@ int main(void)
 	int ret;
 
 	LOG_INF("Generic Data Logger boot");
+    ret = health_monitor_init();
+    if (ret < 0) LOG_WRN("Progress monitor init failed: %d",ret);
 #if defined(CONFIG_GDL_POWER_SOURCE)
 	LOG_INF("sample_period_ms=%d fake_adc=%d real_adc=%d",
 		CONFIG_POWER_LOGGER_SAMPLE_PERIOD_MS,

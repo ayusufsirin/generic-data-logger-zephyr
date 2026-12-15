@@ -1,4 +1,5 @@
 #include "web_status.h"
+#include "health_monitor.h"
 #include "captive_dns.h"
 #include "format_utils.h"
 #include "storage_fs.h"
@@ -43,12 +44,13 @@ static const char index_page[] =
     "<h2>Motion</h2><pre id=m>Waiting</pre>"
 #endif
     "<h2>Health</h2><pre id=h>Waiting</pre><button id=refresh>Refresh closed logs</button><div id=logs></div>"
-    "<script>async function read(id,url){let e=document.getElementById(id);if(!e)return;"
-    "try{let r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error(r.status);"
+    "<script>async function timedFetch(url,ms){let c=new AbortController(),t=setTimeout(()=>c.abort(),ms);try{return await fetch(url,{cache:'no-store',signal:c.signal})}finally{clearTimeout(t)}}"
+    "async function read(id,url){let e=document.getElementById(id);if(!e)return;"
+    "try{let r=await timedFetch(url,4000);if(!r.ok)throw Error(r.status);"
     "e.textContent=JSON.stringify(await r.json(),null,2)}catch(e1){e.textContent='Unavailable: '+e1}}"
     "async function tick(){await Promise.all([read('p','/api/status'),read('m','/api/motion'),read('h','/api/health')]);setTimeout(tick,1000)}tick();"
     "document.getElementById('refresh').onclick=async()=>{let l=document.getElementById('logs');l.textContent='Loading';"
-    "try{let r=await fetch('/api/logs',{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error(r.status);let a=await r.json();l.textContent='';"
+    "try{let r=await timedFetch('/api/logs',10000);if(!r.ok)throw Error(r.status);let a=await r.json();l.textContent='';"
     "for(let f of a){let e=document.createElement('a');e.textContent=f.name+' ('+f.size+' bytes)';e.href='/logs/'+encodeURIComponent(f.name);l.append(e)}}catch(e){l.textContent='Unavailable: '+e}};"
     "</script></body></html>";
 
@@ -65,11 +67,13 @@ static void reply(struct http_response_ctx *res, int code, const char *body, siz
     res->body_len = len;
     res->final_chunk = true;
 }
+#if HAS_STORAGE
 static void error_reply(struct http_response_ctx *res, int code)
 {
     const char *body = code == 404 ? "Not found\n" : code == 409 ? "Active file or busy\n" : "Unavailable\n";
     reply(res, code, body, strlen(body));
 }
+#endif
 static int page_cb(struct http_client_ctx *client, enum http_transaction_status status,
                    const struct http_request_ctx *req, struct http_response_ctx *res, void *data)
 {
@@ -129,12 +133,12 @@ static int health_cb(struct http_client_ctx *client, enum http_transaction_statu
 #if IS_ENABLED(CONFIG_POWER_LOGGER_MQTT)
     (void)mqtt_sink_get_status(&mqtt);
 #endif
-    int n = snprintk(body,sizeof(body),"{\"uptime_ms\":%lld,\"sd\":{\"enabled\":%d,\"ready\":%d,\"written\":%lu,\"synced\":%lu,\"drops\":%lu,\"offline\":%lu,\"high_water\":%lu,\"write_errors\":%lu,\"close_errors\":%lu,\"failed_records\":%lu,\"uncommitted\":%lu,\"queue_used\":%lu,\"paused\":%d,\"last_error\":%d},\"mqtt\":{\"enabled\":%d,\"connected\":%d,\"published\":%lu,\"drops\":%lu,\"last_error\":%d},\"remote_update\":false}",
+    int n = snprintk(body,sizeof(body),"{\"uptime_ms\":%lld,\"sd\":{\"enabled\":%d,\"ready\":%d,\"written\":%lu,\"synced\":%lu,\"drops\":%lu,\"offline\":%lu,\"high_water\":%lu,\"write_errors\":%lu,\"close_errors\":%lu,\"failed_records\":%lu,\"uncommitted\":%lu,\"queue_used\":%lu,\"paused\":%d,\"last_error\":%d},\"mqtt\":{\"enabled\":%d,\"connected\":%d,\"published\":%lu,\"drops\":%lu,\"last_error\":%d},\"watchdog_faults\":%lu,\"remote_update\":false}",
         (long long)k_uptime_get(),IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV),sd.ready,
         (unsigned long)sd.samples_written,(unsigned long)sd.samples_synced,(unsigned long)sd.queue_drops,
         (unsigned long)sd.not_recording,(unsigned long)sd.queue_high_water,(unsigned long)sd.write_errors,
         (unsigned long)sd.close_errors,(unsigned long)sd.failed_records,(unsigned long)sd.uncommitted,(unsigned long)sd.queue_used,sd.paused,sd.last_error,IS_ENABLED(CONFIG_POWER_LOGGER_MQTT),mqtt.connected,
-        (unsigned long)mqtt.published_samples,(unsigned long)mqtt.queue_drops,mqtt.last_error);
+        (unsigned long)mqtt.published_samples,(unsigned long)mqtt.queue_drops,mqtt.last_error,(unsigned long)health_monitor_faults());
     if (n < 0 || (size_t)n >= sizeof(body)) return -ENOMEM;
     reply(res, 200, body, (size_t)n); return 0;
 }
@@ -163,7 +167,8 @@ static int list_cb(struct http_client_ctx *client, enum http_transaction_status 
     if (!listing.open) {
         if (storage_fs_opendir(&listing.dir,"/SD:") < 0) { error_reply(res,503); return 0; }
         listing.open = true; listing.first = true; listing.deadline = k_uptime_get()+10000;
-        if (limit_send(client)<0) return -EIO; res->body = (const uint8_t *)"["; res->body_len = 1; return 0;
+        if (limit_send(client)<0) return -EIO;
+        res->body = (const uint8_t *)"["; res->body_len = 1; return 0;
     }
     struct fs_dirent e;
     while (k_uptime_get() < listing.deadline) {

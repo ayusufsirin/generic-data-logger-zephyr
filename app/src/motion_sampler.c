@@ -1,4 +1,5 @@
 #include "motion_sampler.h"
+#include "health_monitor.h"
 #include "motion_sample.h"
 #include "sample_dispatcher.h"
 #include <errno.h>
@@ -240,6 +241,7 @@ static void motion_entry(void *a, void *b, void *c)
 {
     ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
     int64_t next = k_uptime_get();
+    int watchdog_channel = health_monitor_watch(2000, "motion");
     uint32_t sequence = 0;
     for (;;) {
         DIAG_BEGIN(cycle_start);
@@ -271,6 +273,7 @@ static void motion_entry(void *a, void *b, void *c)
 #if defined(CONFIG_GDL_MOTION_BRINGUP_DIAG)
         timing_report();
 #endif
+        health_monitor_feed(watchdog_channel);
         next += CONFIG_GDL_MOTION_PERIOD_MS;
         int64_t now = k_uptime_get();
         if (next <= now) {
