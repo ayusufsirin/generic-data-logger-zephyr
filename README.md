@@ -2,6 +2,8 @@
 
 A lightweight Zephyr RTOS data logger project for ESP32-class Zephyr boards.
 
+**Reliability candidate:** read [qualification and limitations](docs/reliability-hardening.md) before flashing. Remote writes/OTA are disabled; this branch is not a release.
+
 The current hardware targets for the RC/ESC power logger are:
 
 - Wemos LOLIN ESP32-S2 Mini
@@ -133,44 +135,12 @@ The activity LED pulse width defaults to 20 ms and follows the same sample caden
 
 ## Deploy the AP dashboard
 
-The MCU now serves the dashboard directly on the AP-side HTTP server:
-
-- dashboard URL: `http://192.168.4.1/`
-- JSON feed: `http://192.168.4.1/status.json`
-- HTTP port: `80`
-- captive DNS: all AP-side DNS queries resolve to the ESP32 AP IP
-- dashboard file upload: `POST /upload/<filename>` or `POST /upload`
-- OTA firmware upload: `POST /firmware`
-- log list/download/delete: `/api/logs`, `/logs/<filename>`, `DELETE /api/logs/<filename>`
-- zero calibration trigger: `POST /api/calibrate`
-
-To keep the page out of MCU flash, copy the tracked dashboard asset:
-
-```text
-tools/mqtt_dashboard/static/index.html
-```
-
-onto the SD card as:
-
-```text
-/www/index.html
-```
-
-The production build looks for the SD web root at:
-
-```text
-/SD:/www
-```
-
-The same page is also used by the host-side MQTT dashboard tool. When it is
-served directly by the MCU from the SD card, it falls back to polling
-`/status.json`.
-
-If the SD card or `/www/index.html` is missing, the firmware falls back to a
-small built-in HTML page that still polls `/status.json`.
-
-The same HTTP server also exposes OTA update, SD asset upload, and CSV log
-management actions. See `docs/web-ui.md` for the full workflow.
+Connect to `Generic-Data-Logger` and open `http://192.168.4.1/`. The embedded
+native HTTP dashboard supports live measurements, health counters and closed
+CSV downloads without requiring SD-hosted web assets. See [Web UI](docs/web-ui.md).
+Remote uploads, deletion, firmware updates and browser calibration are disabled
+in this candidate; physical UART maintenance is available with
+`configs/maintenance.conf`.
 
 ## Flash
 
@@ -268,10 +238,9 @@ Implemented:
 - ESP32 AP mode
 - MQTT telemetry
 - captive-portal web dashboard with `/status.json`
-- SD-hosted dashboard file upload
-- OTA firmware upload through the web UI
-- CSV log list/download/delete through the web UI
-- browser-triggered zero calibration
+- embedded read-only dashboard and closed CSV list/download
+- optional physical UART maintenance and power calibration
+- remote firmware updates disabled pending bootloader qualification
 - optional bench-only UART status sink
 - optional per-sample `led0` activity pulse
 

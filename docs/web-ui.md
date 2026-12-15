@@ -1,136 +1,36 @@
-# Web UI and Device Management
+# Embedded dashboard — reliability candidate
 
-This document describes the HTTP features exposed by the firmware when
-`configs/web_status.conf` is enabled.
+The ESP32 AP exposes Zephyr v4.4.0's native HTTP/1 server on port 80. Connect to
+`Generic-Data-Logger` and open `http://192.168.4.1/`. The dashboard is embedded
+in firmware and does not require an SD card or `/www/index.html`.
 
-The web server runs on the ESP32 access point side and normally listens at:
+| Method | Resource | Behavior |
+|---|---|---|
+| GET | `/`, `/index.html` | Embedded dashboard |
+| GET | `/api/status`, `/status.json` | Latest power measurement, if enabled |
+| GET | `/api/motion` | Latest motion measurement, if enabled |
+| GET | `/api/health` | SD/MQTT counters and watchdog diagnostic flags |
+| GET | `/api/logs` | Closed root CSV files only, if SD available |
+| GET | `/logs/<filename>` | Closed log, exact length streamed, no active writers |
 
-- dashboard: `http://192.168.4.1/`
-- live status JSON: `http://192.168.4.1/status.json`
+SD unavailable: log operations return an error, live telemetry remains available.
+An active filename returns conflict, not a second handle. URLs are restricted to
+`log_NNNN.csv` and `motion_NNNN.csv` (4–10 digits). Closed log downloads are
+bounded by a 120 s application deadline and 3 s socket send timeout; directory
+listing by 10 s. Native HTTP currently has two client slots, a 10 s inactivity
+limit and a single server thread; these limits do not guarantee concurrent long
+transfers. HTTP is experimental in this Zephyr version and needs target testing.
 
-If the SD card contains `/www/index.html`, that file is served as the main
-dashboard page. If it is missing, the firmware serves a smaller built-in page
-with file-upload and OTA controls.
+Legacy POST `/upload`, POST `/firmware`, POST `/api/calibrate` and DELETE log
+routes are **not available**. The default AP is open, and read-only telemetry
+and closed logs are visible to connected clients. Do not expose the device to an
+untrusted network. Browser firmware updates must remain unavailable until signed
+images, flash slots, MCUboot rollback and recovery are independently qualified.
+The prior SD dashboard asset remains in Git for host-side use; it is not served
+by this firmware.
 
-## Main Features
-
-The current dashboard and HTTP API support:
-
-- live sample status via `/status.json`
-- serving static dashboard assets from `/SD:/www`
-- uploading replacement dashboard or asset files to `/SD:/www`
-- uploading a new OTA firmware image and rebooting into it
-- listing, downloading, and deleting SD CSV log files
-- requesting current-sensor zero calibration from the browser
-
-## Dashboard File Uploads
-
-The file upload action stores files inside the configured web root:
-
-- default SD web root: `/SD:/www`
-- upload endpoint with explicit file name: `POST /upload/<filename>`
-- upload endpoint with implicit default name: `POST /upload`
-
-The `/upload` form without a path writes `index.html`.
-
-Typical use:
-
-1. Open the AP dashboard in a browser.
-2. Choose an updated `index.html` or other asset file intended for `/SD:/www`.
-3. Upload the file.
-4. Reload the page.
-
-Notes:
-
-- uploads require `CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS=y`
-- the firmware creates the web-root directory if it does not already exist
-- while uploads are running, sample sinks are temporarily suspended to reduce
-  SD and flash contention
-
-## OTA Firmware Update
-
-The firmware update action accepts a raw Zephyr application image over HTTP:
-
-- endpoint: `POST /firmware`
-- alias: `POST /api/firmware`
-
-The current helper build includes OTA support through `configs/ota.conf`, which
-enables:
-
-- `CONFIG_BOOTLOADER_MCUBOOT=y`
-- `CONFIG_IMG_MANAGER=y`
-
-OTA flow:
-
-1. Build a firmware image with MCUboot support enabled.
-2. Open the dashboard on the ESP32 AP.
-3. Select the new firmware `.bin`.
-4. Upload it through the firmware update control.
-5. Wait for the device to reboot.
-
-Current behavior:
-
-- the image is written through Zephyr's image manager
-- on success, the firmware requests a test upgrade with MCUboot
-- the board immediately performs a cold reboot
-- after boot, the application confirms the image so it becomes permanent
-
-Practical cautions:
-
-- use a firmware image built for the same board target
-- do not power-cycle the board during upload
-- expect the browser connection to drop during reboot
-
-## Log Management
-
-The web UI exposes SD-card CSV logs over HTTP.
-
-Available operations:
-
-- list logs: `GET /api/logs`
-- download one log: `GET /logs/<filename>`
-- delete one log: `DELETE /api/logs/<filename>`
-
-Current implementation details:
-
-- only files matching `log_*.csv` in `/SD:/` appear in the log list
-- downloads stream the file directly from the SD card
-- delete requests remove the file immediately
-
-Typical use:
-
-1. Open the dashboard.
-2. Refresh or view the log list.
-3. Click a log filename to download/open it.
-4. Use the delete button only after confirming the file is no longer needed.
-
-Notes:
-
-- the CSV sink also maintains `/SD:/log_index.txt`, but that file is not shown
-  in the web log list
-- if the SD card is missing or not mounted, the log API returns no useful data
-
-## Zero Calibration
-
-The dashboard can trigger a new current zero-calibration cycle:
-
-- endpoint: `POST /api/calibrate`
-
-Current behavior:
-
-- the sampler pauses long enough to recalibrate current zero
-- the energy accumulator is reset afterward
-
-During calibration:
-
-- keep the motor and ESC idle
-- keep load current at `0 A`
-
-If current is flowing during calibration, later readings will be biased.
-
-## Useful Paths
-
-- `/` serves the dashboard from SD when available
-- `/status.json` returns the latest sampled values
-- `/api/status` is an alias for `/status.json`
-- captive-portal probe URLs redirect to `/`
+With `configs/maintenance.conf` enabled, use the physical UART console:
+`gdl status`, `gdl stop` (drain, sync, close, unmount; wait for successful ACK),
+`gdl start` (request a new recording), `gdl calibrate` (power only, zero current).
+To download the most recent closed log, stop and start a new session, wait for
+SD ready, then refresh the log list. Stop again before physical card removal.

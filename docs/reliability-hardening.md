@@ -1,0 +1,103 @@
+# Reliability hardening — integrated qualification candidate
+
+Branch: `feature/reliability-hardening`; base `332e719eac1daec0153e145f544f8644c5c68e53`.
+Scope: shared power, motion and combined services. This is not a release.
+No Zephyr dependency patches, changes to the west manifest, or boot partition
+changes are included. Prior sensor fixes (deferred LSM303 init, ADXL345 100 Hz,
+75 Hz magnetometer with bounded retries) remain unchanged.
+
+## Implemented and boundaries
+
+- Preserve media on mount error; filesystem owns disk init/deinit. Remove raw
+  disk probe/init/deinit. Serialize filesystem operations and guard file handles.
+- Distinct numbered CSV sessions based on directory scan, no overwrite and no
+  index-file dependency; detect short writes, attempt partial-row truncation,
+  then close the session on write failure. Check sync and close results.
+- Count written/synced, failed, uncommitted, drops, offline samples and queue
+  high-water observations. Time-bounded sync policy (nominal 1 s) as well as
+  per-profile count. No absolute guarantees on FAT/SD after power removal.
+- Motion/combined 4 MHz SD SPI, sync count 50; power retains prior SPI and sync
+  count 10. Same 75 Hz magnetometer configuration. These settings were measured
+  previously on the motion profile, not on combined/power profiles.
+- Motion priority 3, power 4, storage 5; MQTT/UART/AP manager 6. Native HTTP
+  scheduled preemptibly by Zephyr. Optional service failure does not block
+  acquisition; storage startup wait bounded at two seconds. Offline admission
+  is counted. Power uses absolute-period scheduling; calibration can interrupt it.
+- Local maintenance stop/drain/sync/close/unmount and restart into a new file.
+  No successful stop claim when timeout or close/unmount fails.
+- Native HTTP/1, embedded read-only dashboard, protected closed log access,
+  resource limits, AP/DHCP retry manager, MQTT loss accounting. Web download
+  streaming is still synchronous in the native server thread; simultaneous
+  service needs qualification. Default open AP is not an authenticated service.
+- Optional native task watchdog diagnostics (sampler progress only, no hardware
+  watchdog or automatic reset) and Thread Analyzer configuration. Serial status
+  uses coherent snapshots. No new high-rate UART motion stream in this candidate.
+- **OTA is not implemented or qualified.** Unsafe HTTP upload removed, no early
+  automatic image confirmation. Existing application boot configuration retained;
+  actual bootloader and flash layout not changed. Do not activate an unconfirmed
+  trial image or modify the bootloader until rollback and USB recovery are proven.
+  MCUmgr transport/signing/authentication, health-gated confirmation and rollback
+  remain open requirements. The old custom browser asset/upload/delete and
+  browser-calibration functionality are intentionally not carried into this build.
+  Power calibration is available locally, closed-log downloads remain available.
+- Native ADXL345 polling lacks a bounded wait on missing data-ready; progress
+  diagnostics can detect this but cannot guarantee recovery. No driver patch.
+
+## Build and test in pinned workspace
+
+Use Zephyr v4.4.0 and the existing workspace manifest. First build the integrated
+motion candidate (no flashing in the build script):
+
+```
+INTEGRATED_ONLY=1 ./scripts/check-reliability-builds.sh
+```
+
+Build logs, generated `.config`, devicetree and frozen manifest go to
+`build/reliability-validation`. Run without `INTEGRATED_ONLY` for the target
+matrix, including power, combined, no-SD and opt-in diagnostics. If a target
+build fails, stop before flashing and collect the corresponding `.log`.
+
+After a successful motion build, with the actual USB device verified:
+
+```
+BUILD_DIR=build/reliability-validation/motion-full ESP_DEVICE=/dev/ttyACM0 ./scripts/flash.sh
+```
+
+First use a backed-up spare SD card and no powered motor/ESC. Cold boot; capture
+serial log, verify mount before acquisition or bounded degraded startup, 50 Hz,
+no steady-state missed deadlines, SD counters, and all sensor validity. Use
+`gdl status`, `gdl stop` and `gdl start`; check the stopped state and clean
+shutdown ACK before physical removal. Test web from the AP, including with no
+SD card, and compare closed download hashes with host reads. Keep the preceding
+known-good firmware and USB recovery path available. Power/combined flash must
+wait for correct wiring and bootloader/partition compatibility checks; no erase
+or bootloader migration is part of this candidate.
+
+## Qualification matrix (not executed on target here)
+
+| Gate | Procedure / acceptance |
+|---|---|
+| Target build | Integrated motion then complete matrix, no Kconfig warnings or link errors; inspect RAM/flash/map |
+| Recording | Each profile 30 min; motion 49–51 Hz, p99 interval <=25 ms, steady misses/drops/write errors 0; physical value checks |
+| Startup | 20 cold and 20 warm resets on disposable media; preserve all closed files; report startup/offline gaps separately |
+| SD failure | No card, full/invalid card, failed mount; no format or overwrite; telemetry still available |
+| Stop/restart | Successful drain/sync/close/unmount ACK; new unique file after restart; fail-closed on timeout |
+| File integrity | Parse actual CSVs, compare headers/columns, timestamps, sequence gaps, units, data hashes; test partial write and interrupted power only on expendable media |
+| HTTP | 1000 sequential GETs, at least two clients, slow/aborted download, concurrent status polling; closed file hash identical, active file conflict; unauthorized write routes rejected |
+| AP/MQTT | AP reconnect, broker unavailable/restarted, actual received messages; report QoS 0 limitations; no sampling dependency |
+| Diagnostics | Check stack margin and heap, test progress monitoring only; no automatic-reset claim |
+| OTA | BLOCKED: get actual bootloader config, signed artifact size/slot fit, supported revert mode, key handling, USB recovery and interruption/rollback tests |
+| Long run | 8 h integrated on disposable media after preceding gates pass |
+
+Reference implementation APIs (pinned):
+- Zephyr v4.4.0 `include/zephyr/net/http/service.h`, `server.h`, upstream HTTP sample and `subsys/net/lib/http/http_server_http1.c` / `http_server_core.c`.
+- Zephyr v4.4.0 `subsys/fs/fat_fs.c`, `subsys/fs/fs.c`, `include/zephyr/fs/fs.h`, and Disk Access API.
+- Zephyr v4.4.0 `include/zephyr/net/wifi_mgmt.h`, DHCPv4 server, MQTT TCP transport and native socket timeout implementation.
+- Zephyr v4.4.0 `share/sysbuild/images/bootloader/Kconfig` (overwrite-only explicitly cannot revert), Task Watchdog API and implementation.
+- FatFS application note: https://elm-chan.org/fsw/ff/doc/appnote.html
+- MCUboot design: https://docs.mcuboot.com/design.html
+
+Host tests exercise the production math and formatting, build argument routing
+using a stub west, and real storage FS wrapper against a mock filesystem. They
+are not a substitute for target linking, runtime FatFS, or physical power-loss
+validation. See the separate delivery report for actual executed test evidence.

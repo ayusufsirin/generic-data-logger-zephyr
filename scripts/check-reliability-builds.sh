@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Actual target build gate. Run inside the pinned Zephyr workspace. No flash.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+command -v west >/dev/null || { echo 'west required; enter ./docker-shell.sh' >&2; exit 1; }
+out="${VALIDATION_DIR:-build/reliability-validation}"
+mkdir -p "$out"
+{ git rev-parse HEAD; west --version; git -C zephyr rev-parse HEAD; git -C zephyr describe --tags --always; } > "$out/environment.txt"
+west manifest --freeze > "$out/west-manifest.yml"
+run() {
+    local name="$1"; shift
+    printf '\n=== %s ===\n' "$name"
+    env -u EXTRA_CONF_FILE -u EXTRA_DTC_OVERLAY_FILE -u GDL_EXTRA_CONF_FILE -u MOTION_SENSORS \
+        BOARD=esp32s2_lolin_mini BUILD_DIR="$out/$name" "$@" ./scripts/build.sh 2>&1 | tee "$out/$name.log"
+    cp "$out/$name/zephyr/.config" "$out/$name.config"
+    cp "$out/$name/zephyr/zephyr.dts" "$out/$name.dts"
+    if grep -q '^CONFIG_POWER_LOGGER_SD_CSV=y$' "$out/$name.config"; then
+        ! grep -q '^CONFIG_FS_FATFS_MOUNT_MKFS=y$' "$out/$name.config" || { echo 'Unsafe auto format'; return 1; }
+        grep -q '^CONFIG_POWER_LOGGER_CSV_SYNC_MAX_MS=1000$' "$out/$name.config"
+    fi
+    if grep -q '^CONFIG_GDL_MOTION_SOURCE=y$' "$out/$name.config" && grep -q '^CONFIG_POWER_LOGGER_SD_CSV=y$' "$out/$name.config"; then
+        grep -q '^CONFIG_POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES=50$' "$out/$name.config"
+        grep -Eq 'spi-max-frequency[[:space:]]*=[[:space:]]*<[[:space:]]*(0x3d0900|4000000)[[:space:]]*>' "$out/$name.dts"
+    fi
+    if grep -q '^CONFIG_POWER_LOGGER_WEB_STATUS=y$' "$out/$name.config"; then
+        grep -q '^CONFIG_HTTP_SERVER=y$' "$out/$name.config"
+        ! grep -q '^CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS=y$' "$out/$name.config" || return 1
+    fi
+}
+run motion-full PROFILE=motion_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf'
+if [[ "${INTEGRATED_ONLY:-0}" == 1 ]]; then exit 0; fi
+run power-full PROFILE=power_logger ENABLE_WIFI=1 GDL_EXTRA_CONF_FILE=configs/maintenance.conf
+run combined-full PROFILE=combined_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf'
+run motion-sd PROFILE=motion_logger ENABLE_WIFI=0 ENABLE_SD=1 ENABLE_MQTT=0 ENABLE_WEB=0 GDL_EXTRA_CONF_FILE=configs/motion_timing.conf
+run motion-web PROFILE=motion_logger ENABLE_WIFI=1 ENABLE_SD=0 ENABLE_MQTT=0 ENABLE_WEB=1
+run motion-only PROFILE=motion_logger ENABLE_WIFI=0 ENABLE_SD=0 ENABLE_MQTT=0 ENABLE_WEB=0
+run motion-diagnostics PROFILE=motion_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf;configs/reliability_diag.conf'
+printf '\nPASS: reliability target build matrix (no hardware checks)\n'
