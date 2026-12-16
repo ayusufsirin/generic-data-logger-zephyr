@@ -25,7 +25,9 @@ def check_config(config_text, diagnostics=False, i2c=False):
             raise ValueError(f"{name}: {value} < required {limit}")
         return value
 
+    require("CONFIG_POWER_LOGGER_WEB_STATUS", "y")
     require("CONFIG_HTTP_SERVER", "y")
+    require("CONFIG_HTTP_SERVER_RESOURCE_WILDCARD", "y")
     require("CONFIG_NET_LOG", "y")
     require("CONFIG_NET_IPV4", "y")
     minimum("CONFIG_ZVFS_EVENTFD_MAX", 4)

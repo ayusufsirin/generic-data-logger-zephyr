@@ -31,6 +31,7 @@ print('PASS: motion CSV/JSON, masks, missing groups, unit fields and buffer boun
 PY
 python3 tests/host/check_build_profiles.py
 python3 tests/host/check_web_config.py
+python3 tests/host/check_west_provenance.py
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
   -Itests/host/reliability/include -Iapp/include \
   tests/host/reliability/storage_fs_test.c app/src/storage_fs.c -o "$tmp/storage_fs_test"

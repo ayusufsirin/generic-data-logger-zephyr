@@ -1,10 +1,18 @@
 """Regression test for the generated HTTP resource-budget qualification gate."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
+# Guard the dependency direction against a NET_SOCKETS/HTTP_SERVER cycle.
+# Native HTTP_SERVER selects NET_SOCKETS; the app must not select HTTP_SERVER.
+kconfig = (root / "app/Kconfig").read_text()
+web = re.search(r"(?ms)^config POWER_LOGGER_WEB_STATUS\n(.*?)(?=^config )", kconfig).group(1)
+assert not re.search(r"(?m)^\s*(select|imply)\s+", web)
+assert "depends on POWER_LOGGER_WIFI_AP && HTTP_SERVER && HTTP_SERVER_RESOURCE_WILDCARD" in web
+
 # Fragment values plus the generated numeric Kconfig values not present in it.
 normal = (root / "app/configs/web_status.conf").read_text() + """
 CONFIG_HTTP_SERVER_NUM_SERVICES=1
@@ -30,6 +38,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run(normal)
     run(debug, "--diagnostics", "--i2c")
     for key, value, expected in (
+            ("CONFIG_POWER_LOGGER_WEB_STATUS", "n", "CONFIG_POWER_LOGGER_WEB_STATUS"),
+            ("CONFIG_HTTP_SERVER_RESOURCE_WILDCARD", "n", "CONFIG_HTTP_SERVER_RESOURCE_WILDCARD"),
             ("CONFIG_ZVFS_EVENTFD_MAX", "1", "CONFIG_ZVFS_EVENTFD_MAX"),
             ("CONFIG_ZVFS_POLL_MAX", "3", "CONFIG_ZVFS_POLL_MAX"),
             ("CONFIG_NET_MAX_CONTEXTS", "6", "CONFIG_NET_MAX_CONTEXTS"),

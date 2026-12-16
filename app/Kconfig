@@ -299,9 +299,7 @@ config POWER_LOGGER_MQTT_RETRY_DELAY_MS
 config POWER_LOGGER_WEB_STATUS
     bool "Enable local web status endpoint"
     default n
-    depends on NET_SOCKETS && POWER_LOGGER_WIFI_AP
-    select HTTP_SERVER
-    select HTTP_SERVER_RESOURCE_WILDCARD
+    depends on POWER_LOGGER_WIFI_AP && HTTP_SERVER && HTTP_SERVER_RESOURCE_WILDCARD
     help
       Serve a local dashboard and JSON status endpoint over the ESP32 AP.
 

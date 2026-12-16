@@ -110,3 +110,19 @@ Host tests exercise the production math and formatting, build argument routing
 using a stub west, and real storage FS wrapper against a mock filesystem. They
 are not a substitute for target linking, runtime FatFS, or physical power-loss
 validation. See the separate delivery report for actual executed test evidence.
+
+### Build gate and partial West workspaces
+
+The application web feature depends on the explicitly enabled native HTTP server
+and wildcard support. The web configuration fragment enables both. Do not
+make the application select HTTP_SERVER while depending on NET_SOCKETS: the
+native HTTP server already selects sockets, and the reverse dependency causes
+a Kconfig cycle even before compilation.
+
+The build gate records the resolved manifest and every West project's actual
+checkout SHA (or UNCLONED) in `west-projects.tsv`, including inactive projects.
+A full `west-manifest.yml` is produced only when all projects are cloned;
+`west-provenance-status.txt` explicitly marks an incomplete manifest. No
+network fetch is performed, no build failure is suppressed, and the target
+build still requires its actual dependencies. A requested web profile fails
+qualification if its generated configuration does not enable the web feature.

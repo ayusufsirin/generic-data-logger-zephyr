@@ -6,7 +6,7 @@ command -v west >/dev/null || { echo 'west required; enter ./docker-shell.sh' >&
 out="${VALIDATION_DIR:-build/reliability-validation}"
 mkdir -p "$out"
 { git rev-parse HEAD; west --version; git -C zephyr rev-parse HEAD; git -C zephyr describe --tags --always; } > "$out/environment.txt"
-west manifest --freeze > "$out/west-manifest.yml"
+python3 scripts/capture-west-provenance.py "$out"
 run() {
     local name="$1"; shift
     printf '\n=== %s ===\n' "$name"
@@ -22,6 +22,12 @@ run() {
         grep -q '^CONFIG_POWER_LOGGER_CSV_SYNC_EVERY_N_SAMPLES=50$' "$out/$name.config"
         grep -Eq 'spi-max-frequency[[:space:]]*=[[:space:]]*<[[:space:]]*(0x3d0900|4000000)[[:space:]]*>' "$out/$name.dts"
     fi
+    case "$name" in
+        motion-full|combined-full|motion-diagnostics|power-full|motion-web)
+            grep -q '^CONFIG_POWER_LOGGER_WEB_STATUS=y$' "$out/$name.config" || {
+                echo "Expected web feature was not enabled in $name" >&2; return 1;
+            } ;;
+    esac
     if grep -q '^CONFIG_POWER_LOGGER_WEB_STATUS=y$' "$out/$name.config"; then
         local web_checks=()
         case "$name" in
