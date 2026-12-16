@@ -126,3 +126,14 @@ A full `west-manifest.yml` is produced only when all projects are cloned;
 network fetch is performed, no build failure is suppressed, and the target
 build still requires its actual dependencies. A requested web profile fails
 qualification if its generated configuration does not enable the web feature.
+
+### Motion device binding contract
+
+Zephyr v4.4.0's LIS2DH driver requires the `st,lis2dh` compatible in
+devicetree, even for LSM303DLHC acceleration hardware. Use the same
+`"st,lis2dh", "st,lsm303dlhc-accel"` list as upstream
+`boards/st/stm32f3_disco/stm32f3_disco.dts`. Keep deferred initialization.
+Motion configuration fragments explicitly request their native drivers, and
+the sampler checks each selected driver's Kconfig symbol and compatible at
+compile time. Integrated qualification also checks the expected generated
+driver symbols. No native Zephyr driver modifications are required.

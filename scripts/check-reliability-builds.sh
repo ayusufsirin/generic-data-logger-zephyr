@@ -14,6 +14,16 @@ run() {
         BOARD=esp32s2_lolin_mini BUILD_DIR="$out/$name" "$@" ./scripts/build.sh 2>&1 | tee "$out/$name.log"
     cp "$out/$name/zephyr/.config" "$out/$name.config"
     cp "$out/$name/zephyr/zephyr.dts" "$out/$name.dts"
+    case "$name" in
+        motion-*|combined-*)
+            for symbol in GDL_MOTION_SOURCE GDL_SENSOR_MPU6050 GDL_SENSOR_LSM303DLHC \
+                          GDL_SENSOR_ADXL345 MPU6050 LIS2DH LSM303DLHC_MAGN ADXL345 LIS2DH_ODR_5; do
+                grep -q "^CONFIG_${symbol}=y$" "$out/$name.config" || {
+                    echo "Expected CONFIG_${symbol}=y missing from $name" >&2; return 1;
+                }
+            done
+            ;;
+    esac
     if grep -q '^CONFIG_POWER_LOGGER_SD_CSV=y$' "$out/$name.config"; then
         ! grep -q '^CONFIG_FS_FATFS_MOUNT_MKFS=y$' "$out/$name.config" || { echo 'Unsafe auto format'; return 1; }
         grep -q '^CONFIG_POWER_LOGGER_CSV_SYNC_MAX_MS=1000$' "$out/$name.config"

@@ -24,6 +24,8 @@ BUILD_ASSERT(DT_NODE_HAS_STATUS(DT_NODELABEL(gdl_adxl345), okay) ==
 #if defined(CONFIG_GDL_SENSOR_MPU6050)
 #define MPU_NODE DT_NODELABEL(gdl_mpu6050)
 BUILD_ASSERT(DT_NODE_HAS_STATUS(MPU_NODE, okay), "MPU6050 requires its devicetree overlay");
+BUILD_ASSERT(IS_ENABLED(CONFIG_MPU6050) && DT_NODE_HAS_COMPAT(MPU_NODE, invensense_mpu6050),
+             "MPU6050 requires CONFIG_MPU6050 and its native driver compatible");
 static const struct device *const mpu = DEVICE_DT_GET(MPU_NODE);
 #endif
 
@@ -32,6 +34,11 @@ static const struct device *const mpu = DEVICE_DT_GET(MPU_NODE);
 #define LSM_MAG_NODE DT_NODELABEL(gdl_lsm_mag)
 BUILD_ASSERT(DT_NODE_HAS_STATUS(LSM_ACCEL_NODE, okay) && DT_NODE_HAS_STATUS(LSM_MAG_NODE, okay),
              "LSM303DLHC requires its devicetree overlay");
+BUILD_ASSERT(IS_ENABLED(CONFIG_LIS2DH) && DT_NODE_HAS_COMPAT(LSM_ACCEL_NODE, st_lis2dh),
+             "LSM303DLHC accel requires CONFIG_LIS2DH and st,lis2dh compatible");
+BUILD_ASSERT(IS_ENABLED(CONFIG_LSM303DLHC_MAGN) &&
+             DT_NODE_HAS_COMPAT(LSM_MAG_NODE, st_lsm303dlhc_magn),
+             "LSM303DLHC mag requires CONFIG_LSM303DLHC_MAGN and its native driver compatible");
 static const struct device *const lsm_accel = DEVICE_DT_GET(LSM_ACCEL_NODE);
 static const struct device *const lsm_mag = DEVICE_DT_GET(LSM_MAG_NODE);
 #endif
@@ -39,6 +46,8 @@ static const struct device *const lsm_mag = DEVICE_DT_GET(LSM_MAG_NODE);
 #if defined(CONFIG_GDL_SENSOR_ADXL345)
 #define ADXL_NODE DT_NODELABEL(gdl_adxl345)
 BUILD_ASSERT(DT_NODE_HAS_STATUS(ADXL_NODE, okay), "ADXL345 requires its devicetree overlay");
+BUILD_ASSERT(IS_ENABLED(CONFIG_ADXL345) && DT_NODE_HAS_COMPAT(ADXL_NODE, adi_adxl345),
+             "ADXL345 requires CONFIG_ADXL345 and its native driver compatible");
 static const struct device *const adxl = DEVICE_DT_GET(ADXL_NODE);
 #endif
 

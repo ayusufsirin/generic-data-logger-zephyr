@@ -1,6 +1,7 @@
 &i2c0 {
     gdl_lsm_accel: accelerometer@19 {
-        compatible = "st,lsm303dlhc-accel";
+        /* Native LIS2DH driver match, as in Zephyr v4.4.0 stm32f3_disco. */
+        compatible = "st,lis2dh", "st,lsm303dlhc-accel";
         /* Board bring-up: initialize after normal system startup. */
         zephyr,deferred-init;
         reg = <0x19>;

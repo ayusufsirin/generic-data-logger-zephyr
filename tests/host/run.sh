@@ -30,6 +30,7 @@ assert 'adxl345_accel' not in x
 print('PASS: motion CSV/JSON, masks, missing groups, unit fields and buffer bounds')
 PY
 python3 tests/host/check_build_profiles.py
+python3 tests/host/check_motion_driver_config.py
 python3 tests/host/check_web_config.py
 python3 tests/host/check_west_provenance.py
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
