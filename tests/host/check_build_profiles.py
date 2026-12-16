@@ -26,6 +26,10 @@ with tempfile.TemporaryDirectory() as d:
     assert 'mqtt_ap.conf' in mqtt and 'esp32s2_no_sd.overlay' in mqtt and 'sd_csv.conf' not in mqtt
     web = build(PROFILE='motion_logger',ENABLE_WIFI='1',ENABLE_SD='0',ENABLE_MQTT='0')
     assert 'web_status.conf' in web and 'motion_web.conf' in web and 'mqtt_ap.conf' not in web
+    diag = build(PROFILE='motion_logger', ENABLE_WIFI='1', ENABLE_WEB='1',
+                 GDL_EXTRA_CONF_FILE='configs/web_diagnostics.conf;configs/motion_bus_diag.conf')
+    assert 'configs/web_diagnostics.conf;configs/motion_bus_diag.conf' in diag
+    assert 'web_diagnostics.conf' not in web and 'motion_bus_diag.conf' not in web
     combined = build(PROFILE='combined_logger',ENABLE_WIFI='1')
     assert 'real_adc.conf' in combined and 'motion_only.conf' not in combined and 'web_status.conf' in combined
     bad = subprocess.run(['bash','scripts/build.sh'],cwd=root,env={**env,'PROFILE':'motion_logger','ENABLE_MQTT':'1'},capture_output=True)

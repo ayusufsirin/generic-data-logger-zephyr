@@ -27,6 +27,14 @@ static bool have_power;
 static struct motion_sample motion_snapshot;
 static bool have_motion;
 #endif
+/* Zephyr DHCP uses the socket service's own eventfd. HTTP needs a
+ * separate stop eventfd, one listener per service, and all client slots. */
+BUILD_ASSERT(CONFIG_ZVFS_EVENTFD_MAX >= 1 + IS_ENABLED(CONFIG_NET_SOCKETS_SERVICE),
+             "Insufficient eventfds for HTTP and socket service");
+BUILD_ASSERT(CONFIG_ZVFS_POLL_MAX >= 1 + CONFIG_HTTP_SERVER_NUM_SERVICES +
+                                     CONFIG_HTTP_SERVER_MAX_CLIENTS,
+             "Insufficient HTTP server poll entries");
+
 static uint16_t http_port = CONFIG_POWER_LOGGER_WEB_STATUS_PORT;
 static const struct http_header no_cache[] = {{"Cache-Control", "no-store"}};
 static const struct http_header redirect_headers[] = {
@@ -232,7 +240,9 @@ static int probe_cb(struct http_client_ctx *client, enum http_transaction_status
     static struct http_resource_detail_dynamic name = { \
        .common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC, .bitmask_of_supported_http_methods = methods, .content_type = mime}, \
        .cb = handler }
-HTTP_SERVICE_DEFINE(gdl_http,NULL,&http_port,2,4,NULL,NULL,NULL);
+/* The logger AP is IPv4; do not depend on implicit IPv6/mapped sockets.
+ * Wildcard IPv4 allows native HTTP to start before AP address assignment. */
+HTTP_SERVICE_DEFINE(gdl_http, "0.0.0.0", &http_port, 2, 4, NULL, NULL, NULL);
 #define PROBE(name,path) \
     DYNAMIC_RESOURCE(name##_detail,GET_ONLY,"text/plain",probe_cb); \
     HTTP_RESOURCE_DEFINE(name,gdl_http,path,&name##_detail)
@@ -270,7 +280,11 @@ int web_status_init(void)
     if (ret < 0) LOG_WRN("Captive DNS unavailable: %d", ret);
 #endif
     int result = http_server_start();
-    if (!result) LOG_INF("Native HTTP server starting on port %u",http_port);
+    if (!result) {
+        LOG_INF("Native HTTP server start requested (IPv4 port %u)", http_port);
+    } else if (result != -EALREADY) {
+        LOG_ERR("Native HTTP start request failed: %d", result);
+    }
     return result == -EALREADY ? 0 : result;
 }
 int web_status_update(const struct power_sample *sample)

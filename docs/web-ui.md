@@ -4,6 +4,47 @@ The ESP32 AP exposes Zephyr v4.4.0's native HTTP/1 server on port 80. Connect to
 `Generic-Data-Logger` and open `http://192.168.4.1/`. The dashboard is embedded
 in firmware and does not require an SD card or `/www/index.html`.
 
+The AP address is `192.168.4.1`; `192.168.4.11` is the first DHCP
+client address, not the server address. The native service explicitly binds
+IPv4 wildcard (`0.0.0.0:80`); the application logs a start *request*, not
+listener readiness. The intended interface is the local AP. Do not connect
+the unprotected read-only service to an untrusted network.
+
+### Native HTTP resource allocation (Zephyr v4.4.0)
+
+DHCP uses Zephyr's socket-service dispatcher, which reserves an eventfd.
+The native HTTP server independently allocates a stop eventfd. The default
+eventfd pool can be one without WPA supplicant, so enabling both services
+without sizing the pool can prevent the HTTP listener from being created.
+HTTP polls one stop event, a listener, and two client slots (four entries).
+The default poll capacity can be three. The web fragment sets:
+
+| Option | Value | Reason |
+|---|---:|---|
+| ZVFS_EVENTFD_MAX | 4 | Two required eventfds plus two spare |
+| ZVFS_POLL_MAX | 8 | Four HTTP descriptors plus margin for service dispatcher |
+| NET_MAX_CONTEXTS | 12 | Six nominal live contexts plus pending/teardown/reconnect headroom |
+| NET_MAX_CONN | 16 | Connection registration headroom |
+| NET_HTTP_SERVER_LOG_LEVEL | 3 | Failures and retries stay visible |
+
+The HTTP server's initialization code logs successful bind/listen at debug
+level. The integrated qualification build includes `configs/web_diagnostics.conf`
+to enable this log, local UART `net http` (registered services/resources),
+`net iface` and `net conn`. Motion qualification also adds
+`configs/motion_bus_diag.conf` for the UART I2C shell. These fragments are
+bench-only; diagnostic logging can affect scheduling. No Zephyr source change
+is involved. The resource budget is verified against generated Kconfig by
+`scripts/check-web-config.py` and guarded by compile-time assertions. The
+old target's eventfd/poll allocation was not captured; the exhaustion
+mechanism is verified from upstream source, not yet measured on this board.
+
+Expect `Initialized HTTP Service 0.0.0.0:80` from `net_http_server` on the
+diagnostic build. This is distinct from the earlier application start request.
+Then open `http://192.168.4.1/api/health` and the dashboard; verify closed-log
+download, active-file protection, and acquisition counters under load.
+
+### Endpoints
+
 | Method | Resource | Behavior |
 |---|---|---|
 | GET | `/`, `/index.html` | Embedded dashboard |

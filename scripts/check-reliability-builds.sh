@@ -23,16 +23,21 @@ run() {
         grep -Eq 'spi-max-frequency[[:space:]]*=[[:space:]]*<[[:space:]]*(0x3d0900|4000000)[[:space:]]*>' "$out/$name.dts"
     fi
     if grep -q '^CONFIG_POWER_LOGGER_WEB_STATUS=y$' "$out/$name.config"; then
-        grep -q '^CONFIG_HTTP_SERVER=y$' "$out/$name.config"
+        local web_checks=()
+        case "$name" in
+            motion-full|combined-full|motion-diagnostics) web_checks+=(--diagnostics --i2c) ;;
+            power-full) web_checks+=(--diagnostics) ;;
+        esac
+        python3 scripts/check-web-config.py "$out/$name.config" "${web_checks[@]}"
         ! grep -q '^CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS=y$' "$out/$name.config" || return 1
     fi
 }
-run motion-full PROFILE=motion_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf'
+run motion-full PROFILE=motion_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf;configs/web_diagnostics.conf;configs/motion_bus_diag.conf'
 if [[ "${INTEGRATED_ONLY:-0}" == 1 ]]; then exit 0; fi
-run power-full PROFILE=power_logger ENABLE_WIFI=1 GDL_EXTRA_CONF_FILE=configs/maintenance.conf
-run combined-full PROFILE=combined_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf'
+run power-full PROFILE=power_logger ENABLE_WIFI=1 GDL_EXTRA_CONF_FILE='configs/maintenance.conf;configs/web_diagnostics.conf'
+run combined-full PROFILE=combined_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf;configs/web_diagnostics.conf;configs/motion_bus_diag.conf'
 run motion-sd PROFILE=motion_logger ENABLE_WIFI=0 ENABLE_SD=1 ENABLE_MQTT=0 ENABLE_WEB=0 GDL_EXTRA_CONF_FILE=configs/motion_timing.conf
 run motion-web PROFILE=motion_logger ENABLE_WIFI=1 ENABLE_SD=0 ENABLE_MQTT=0 ENABLE_WEB=1
 run motion-only PROFILE=motion_logger ENABLE_WIFI=0 ENABLE_SD=0 ENABLE_MQTT=0 ENABLE_WEB=0
-run motion-diagnostics PROFILE=motion_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf;configs/reliability_diag.conf'
+run motion-diagnostics PROFILE=motion_logger ENABLE_WIFI=1 ENABLE_SD=1 ENABLE_MQTT=1 ENABLE_WEB=1 GDL_EXTRA_CONF_FILE='configs/motion_timing.conf;configs/maintenance.conf;configs/reliability_diag.conf;configs/web_diagnostics.conf;configs/motion_bus_diag.conf'
 printf '\nPASS: reliability target build matrix (no hardware checks)\n'

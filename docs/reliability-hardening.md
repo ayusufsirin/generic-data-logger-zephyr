@@ -57,6 +57,15 @@ Build logs, generated `.config`, devicetree and frozen manifest go to
 matrix, including power, combined, no-SD and opt-in diagnostics. If a target
 build fails, stop before flashing and collect the corresponding `.log`.
 
+Integrated web qualification includes native HTTP debug logging and UART net
+shell. Motion/combined additionally enable I2C shell. The web fragment reserves
+separate eventfds for native HTTP and the DHCP/socket service, sizes poll and
+TCP context budgets, and uses explicit IPv4 binding. The target gate checks
+generated values. See [Web UI](web-ui.md) for actual listener evidence and
+correct AP address. These changes address a source-verified resource
+allocation hazard, not a hardware-confirmed root cause. Re-run timing and
+memory qualification without verbose debug logging after functional tests.
+
 After a successful motion build, with the actual USB device verified:
 
 ```

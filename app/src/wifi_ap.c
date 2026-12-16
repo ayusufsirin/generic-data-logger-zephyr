@@ -120,7 +120,8 @@ static int wifi_ap_enable_dhcp_server(void)
     }
     dhcp_started = true;
 
-	LOG_INF("Wi-Fi AP DHCP server started at %d.%d.%d.%d",
+	LOG_INF("Wi-Fi AP IPv4: %s", CONFIG_POWER_LOGGER_WIFI_AP_IP_ADDRESS);
+	LOG_INF("DHCP server started; first client address %d.%d.%d.%d",
 		pool_start.s4_addr[0], pool_start.s4_addr[1],
 		pool_start.s4_addr[2], pool_start.s4_addr[3]);
 	return 0;
