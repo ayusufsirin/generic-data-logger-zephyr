@@ -1,0 +1,6 @@
+data/*.csv
+data/*.rrd
+data/*.json
+__pycache__/
+*.egg-info/
+.pytest_cache/

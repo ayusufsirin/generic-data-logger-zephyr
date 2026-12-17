@@ -5,6 +5,8 @@ modules/
 tools/*
 !tools/mqtt_dashboard/
 !tools/mqtt_dashboard/**
+!tools/motion_analyzer/
+!tools/motion_analyzer/**
 bootloader/
 
 # Zephyr build outputs

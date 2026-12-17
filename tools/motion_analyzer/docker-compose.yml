@@ -1,0 +1,46 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  analyzer-mqtt:
+    build: .
+    image: gdl-motion-analyzer:latest
+    depends_on:
+      - mosquitto
+    ports:
+      - "9090:9090"
+      - "9876:9876"
+    volumes:
+      - ./data:/data
+    command:
+      - mqtt
+      - --host
+      - mosquitto
+      - --port
+      - "1883"
+      - --topic
+      - motion/sample
+      - --record-csv
+      - /data/live_session.csv
+      - --report-json
+      - /data/live_damping_report.json
+
+  analyzer-csv:
+    build: .
+    image: gdl-motion-analyzer:latest
+    profiles: ["csv"]
+    ports:
+      - "9090:9090"
+      - "9876:9876"
+    volumes:
+      - ./data:/data
+    command:
+      - csv
+      - /data/${CSV_FILE:-motion_0005.csv}
+      - --report-json
+      - /data/csv_damping_report.json
