@@ -35,7 +35,8 @@ docker compose up -d mosquitto analyzer-mqtt
 ```
 - Tarayıcıda **`F5`** yap (`http://localhost:9090/?url=rerun%2Bhttp%3A%2F%2Flocalhost%3A9876%2Fproxy`).
 - Canlı logları izlemek için: `docker compose logs -f analyzer-mqtt`
-- Canlı akış aynı zamanda otomatik olarak `tools/motion_analyzer/data/live_session.csv` dosyasına kaydedilir.
+- Canlı akış aynı zamanda otomatik olarak zaman damgalı `tools/motion_analyzer/data/live_YYYYMMDD_HHMMSS.csv` dosyasına kaydedilir (eski kayıtlar ezilmez).
+- Bellek koruması: konteyner `mem_limit: 512m` ve Rerun `server_memory_limit: 128MiB` ile sınırlıdır.
 
 ### Kayıtlı CSV Oynatmaya Geç
 Oynatmak istediğin CSV dosyasını `tools/motion_analyzer/data/` içine koy (ör. `motion_0005.csv` veya canlı oturumdan kaydedilen `live_session.csv`):

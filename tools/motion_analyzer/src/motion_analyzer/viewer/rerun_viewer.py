@@ -36,9 +36,9 @@ class RerunMotionViewer:
         grpc_port: int = 9876,
         public_host: str = "localhost",
         save_rrd: Optional[str] = None,
-        trail_length: int = 60,
-        trail_stride: int = 5,
-        server_memory_limit: str = "256MiB",
+        trail_length: int = 25,
+        trail_stride: int = 10,
+        server_memory_limit: str = "128MiB",
         log_raw_sensors: bool = True,
     ) -> None:
         self._rr = _import_rerun()

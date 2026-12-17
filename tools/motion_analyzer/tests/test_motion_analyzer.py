@@ -224,3 +224,34 @@ def test_eskf_oscillation_position_tracking_and_zero_drift() -> None:
     assert est_amp == pytest.approx(amp_m, rel=0.15)
     # After stopping, position must smoothly return near 0 despite constant accel bias (no drift!)
     assert max(z_tail) < 0.02
+
+
+def test_eskf_stationary_zupt_suppresses_yaw_bias_drift() -> None:
+    """Verify stationary ZUPT estimates unobservable Z-axis gyro bias and halts yaw drift."""
+    fs = 50.0
+    dt = 1.0 / fs
+    bias_true = np.array([0.025, -0.020, 0.040], dtype=np.float64)  # ~2.3 deg/s yaw bias
+    ekf = ErrorStateQuaternionEKF(EkfConfig(enable_zupt_gyro_bias=True))
+
+    yaws = []
+    last_est = None
+    for k in range(int(10.0 * fs)):
+        t_ms = int(round(k * dt * 1000.0))
+        s = MotionSample(
+            time_ms=t_ms,
+            sequence=k,
+            enabled_mask=3,
+            valid_mask=3,
+            mpu_accel=SensorReading(True, t_ms, (0.0, 0.0, GRAVITY_M_S2)),
+            mpu_gyro=SensorReading(True, t_ms, tuple(float(v) for v in bias_true)),
+        )
+        last_est = ekf.update(s)
+        assert last_est is not None
+        yaws.append(last_est.yaw_deg)
+
+    assert last_est is not None
+    # Without ZUPT, 0.04 rad/s over 10 s drifts ~23 deg; with ZUPT, yaw settles within < 2.5 deg
+    assert max(abs(y) for y in yaws) < 2.5
+    assert last_est.gyro_bias_rad_s[2] == pytest.approx(bias_true[2], abs=0.004)
+    # Last 4 seconds should be rock-steady (< 0.2 deg drift)
+    assert (max(yaws[-200:]) - min(yaws[-200:])) < 0.2

@@ -140,6 +140,13 @@ class EkfConfig:
     pos_vel_leak_tau_s: float = 1.4  # Leaky velocity decay prevents unbounded drift
     pos_leak_tau_s: float = 1.6  # Soft return-to-origin when stationary
     pos_max_m: float = 2.5  # Soft safety clamp for visualization sanity
+    enable_zupt_gyro_bias: bool = True  # Estimate 3-axis (incl. Z/yaw) gyro bias while stationary
+    zupt_min_samples: int = 35  # ~0.70 s at 50 Hz before engaging stationary bias update
+    zupt_gyro_span_rad_s: float = 0.03  # Max deviation from stationary window gyro reference
+    zupt_accel_span_m_s2: float = 0.12  # Max 3D accel vector change (catches even ~0.7 deg tilt)
+    zupt_gyro_abs_rad_s: float = 0.10  # Max residual |omega| while stationary
+    zupt_accel_dev_m_s2: float = 0.35  # Max |norm(acc) - g| while stationary
+    zupt_noise_rad_s: float = 0.02  # Pseudo-measurement noise for zero-rate bias update
 
 
 class ErrorStateQuaternionEKF(OrientationFilter):
@@ -160,6 +167,9 @@ class ErrorStateQuaternionEKF(OrientationFilter):
         self._P = np.diag([0.05, 0.05, 0.1, 0.01, 0.01, 0.01]).astype(np.float64)
         self._last_time_s: Optional[float] = None
         self._last_omega = np.zeros(3, dtype=np.float64)
+        self._zupt_gyro_ref: Optional[np.ndarray] = None
+        self._zupt_acc_ref: Optional[np.ndarray] = None
+        self._zupt_count: int = 0
         self._alpha = np.zeros(3, dtype=np.float64)
         self._mag_ref_yaw: Optional[float] = None
         self._lin_bias_w = np.zeros(3, dtype=np.float64)
@@ -269,6 +279,49 @@ class ErrorStateQuaternionEKF(OrientationFilter):
         self._q = _quat_normalize(_quat_mul(self._q, _rotvec_to_quat(dx[0:3])))
         self._bg = self._bg + dx[3:6]
 
+    def _update_zupt_gyro_bias(self, gyro_meas: np.ndarray, acc_meas: Optional[np.ndarray]) -> None:
+        """Update 3-axis gyro bias (including unobservable Z/yaw bias) when truly stationary."""
+        if not self._cfg.enable_zupt_gyro_bias:
+            return
+        if self._zupt_gyro_ref is None or (acc_meas is not None and self._zupt_acc_ref is None):
+            self._zupt_gyro_ref = gyro_meas.copy()
+            self._zupt_acc_ref = acc_meas.copy() if acc_meas is not None else None
+            self._zupt_count = 1
+            return
+
+        gyro_span = float(np.linalg.norm(gyro_meas - self._zupt_gyro_ref))
+        res_g = float(np.linalg.norm(gyro_meas - self._bg))
+        acc_ok = True
+        if acc_meas is not None and self._zupt_acc_ref is not None:
+            acc_span = float(np.linalg.norm(acc_meas - self._zupt_acc_ref))
+            acc_norm_ok = abs(float(np.linalg.norm(acc_meas)) - GRAVITY_M_S2) < self._cfg.zupt_accel_dev_m_s2
+            acc_ok = acc_norm_ok and (acc_span < self._cfg.zupt_accel_span_m_s2)
+
+        if acc_ok and gyro_span < self._cfg.zupt_gyro_span_rad_s and res_g < self._cfg.zupt_gyro_abs_rad_s:
+            self._zupt_count += 1
+        else:
+            self._zupt_gyro_ref = gyro_meas.copy()
+            self._zupt_acc_ref = acc_meas.copy() if acc_meas is not None else None
+            self._zupt_count = 1
+            return
+
+        if self._zupt_count < self._cfg.zupt_min_samples:
+            return
+
+        # Pseudo-measurement: gyro_meas = bg + noise (omega_true = 0)
+        H = np.zeros((3, 6), dtype=np.float64)
+        H[0:3, 3:6] = np.eye(3, dtype=np.float64)
+        y = gyro_meas - self._bg
+        R_meas = np.eye(3, dtype=np.float64) * (self._cfg.zupt_noise_rad_s ** 2)
+        S = H @ self._P @ H.T + R_meas
+        K = self._P @ H.T @ np.linalg.inv(S)
+        dx = K @ y
+        I6 = np.eye(6, dtype=np.float64)
+        IKH = I6 - K @ H
+        self._P = IKH @ self._P @ IKH.T + K @ R_meas @ K.T
+        self._P = 0.5 * (self._P + self._P.T)
+        self._bg = self._bg + dx[3:6]
+
     def update(self, sample: MotionSample) -> Optional[OrientationEstimate]:
         acc_reading = self._select_accel(sample)
         gyro_reading = sample.mpu_gyro
@@ -295,6 +348,7 @@ class ErrorStateQuaternionEKF(OrientationFilter):
                 dt = 0.02
 
             if gyro is not None:
+                self._update_zupt_gyro_bias(gyro, acc)
                 omega = self._predict(gyro, dt)
             else:
                 omega = np.zeros(3, dtype=np.float64)

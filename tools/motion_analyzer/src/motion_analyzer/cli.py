@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import collections
+import datetime as dt
 import json
 import pathlib
 import signal
 import sys
 import time
-from typing import Optional
+from typing import Deque, Optional
 
 from .analysis.damping import (
     SlidingDampingTracker,
@@ -39,6 +41,8 @@ def _build_parser() -> argparse.ArgumentParser:
         p.add_argument("--save-rrd", default=None, help="Optional path to save Rerun .rrd recording")
         p.add_argument("--report-json", default=None, help="Optional path to write damping summary JSON")
         p.add_argument("--window-s", type=float, default=15.0, help="Sliding window seconds for live damping metrics")
+        p.add_argument("--memory-limit", default="128MiB", help="Rerun gRPC server memory limit (e.g. 128MiB, 256MiB)")
+        p.add_argument("--no-raw-sensors", action="store_true", help="Skip logging raw 3-accelerometer series to further reduce browser RAM")
 
     p_csv = sub.add_parser("csv", help="Analyze and visualize a recorded motion_XXXX.csv file")
     p_csv.add_argument("path", help="Path to motion_XXXX.csv")
@@ -52,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mqtt.add_argument("--host", default="mosquitto", help="MQTT broker hostname/IP")
     p_mqtt.add_argument("--port", type=int, default=1883, help="MQTT broker port")
     p_mqtt.add_argument("--topic", default="motion/sample", help="MQTT topic")
-    p_mqtt.add_argument("--record-csv", default=None, help="Optional path to mirror live MQTT stream to a firmware-compatible CSV")
+    p_mqtt.add_argument("--record-csv", default=None, help="File path or directory (auto-timestamped live_YYYYMMDD_HHMMSS.csv) to mirror live MQTT stream")
     add_common(p_mqtt)
 
     return parser
@@ -69,6 +73,8 @@ def run_pipeline(
     save_rrd: Optional[str],
     report_json: Optional[str],
     window_s: float,
+    memory_limit: str,
+    log_raw_sensors: bool,
     hold_after_eof: bool,
 ) -> int:
     ekf = ErrorStateQuaternionEKF(ekf_cfg)
@@ -84,6 +90,8 @@ def run_pipeline(
             grpc_port=grpc_port,
             public_host=public_host,
             save_rrd=save_rrd,
+            server_memory_limit=memory_limit,
+            log_raw_sensors=log_raw_sensors,
         )
         viewer.start()
         print(f"[Rerun Web Viewer] Open in browser: {viewer.web_url}", flush=True)
@@ -99,7 +107,10 @@ def run_pipeline(
     signal.signal(signal.SIGINT, _handle_sig)
     signal.signal(signal.SIGTERM, _handle_sig)
 
-    estimates: list[OrientationEstimate] = []
+    # Bound in-memory history in live mode (~10 min at 50 Hz) so long runs stay flat in RAM
+    estimates: list[OrientationEstimate] | Deque[OrientationEstimate] = (
+        collections.deque(maxlen=30000) if reader.is_live else []
+    )
     batch_samples = []
     batch_estimates: list[OrientationEstimate] = []
     batch_size = 10 if reader.is_live else 512
@@ -151,7 +162,7 @@ def run_pipeline(
         print("[WARN] No valid motion samples processed.", file=sys.stderr, flush=True)
         return 1
 
-    metrics = analyze_session_damping(estimates)
+    metrics = analyze_session_damping(list(estimates))
     print("\n" + format_damping_report(metrics, source_name=reader.source_name), flush=True)
 
     if report_json:
@@ -190,12 +201,20 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
         hold = not args.no_hold
     else:
+        record_csv_path = args.record_csv
+        if record_csv_path:
+            p = pathlib.Path(record_csv_path)
+            if p.suffix.lower() != ".csv":
+                ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+                record_csv_path = str(p / f"live_{ts}.csv")
         reader = MqttMotionReader(
             host=args.host,
             port=args.port,
             topic=args.topic,
-            record_csv=args.record_csv,
+            record_csv=record_csv_path,
         )
+        if record_csv_path:
+            print(f"[Recorder] Mirroring live MQTT stream to {record_csv_path}", flush=True)
         hold = False
 
     return run_pipeline(
@@ -208,6 +227,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         save_rrd=args.save_rrd,
         report_json=args.report_json,
         window_s=args.window_s,
+        memory_limit=args.memory_limit,
+        log_raw_sensors=not args.no_raw_sensors,
         hold_after_eof=hold,
     )
 

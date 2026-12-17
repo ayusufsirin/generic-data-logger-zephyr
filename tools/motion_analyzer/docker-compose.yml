@@ -10,6 +10,7 @@ services:
   analyzer-mqtt:
     build: .
     image: gdl-motion-analyzer:latest
+    mem_limit: 512m
     depends_on:
       - mosquitto
     ports:
@@ -25,14 +26,17 @@ services:
       - "1883"
       - --topic
       - motion/sample
+      - --memory-limit
+      - 128MiB
       - --record-csv
-      - /data/live_session.csv
+      - /data
       - --report-json
       - /data/live_damping_report.json
 
   analyzer-csv:
     build: .
     image: gdl-motion-analyzer:latest
+    mem_limit: 512m
     profiles: ["csv"]
     ports:
       - "9090:9090"
