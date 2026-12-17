@@ -32,6 +32,7 @@ int storage_fs_sync(struct fs_file_t *file);
 int storage_fs_opendir(struct fs_dir_t *dir, const char *path);
 int storage_fs_readdir(struct fs_dir_t *dir, struct fs_dirent *entry);
 int storage_fs_closedir(struct fs_dir_t *dir);
+int storage_fs_statvfs(uint64_t *free_bytes, uint64_t *total_bytes);
 void storage_fs_note_error(int error);
 int storage_fs_get_status(struct storage_fs_status *status);
 const char *storage_fs_mount_point(void);

@@ -33,12 +33,18 @@ struct log_stream {
     bool open;
     uint32_t pending;
     int64_t last_sync_ms;
+    char name[32];
 };
 static struct log_stream power_log;
 #if defined(CONFIG_GDL_MOTION_SOURCE)
 static struct log_stream motion_log;
 #endif
 K_MUTEX_DEFINE(storage_io_lock);
+static struct k_spinlock status_meta_lock;
+static char status_power_file[32];
+static char status_motion_file[32];
+static uint64_t status_free_bytes;
+static uint64_t status_total_bytes;
 static bool storage_sink_started;
 static atomic_t storage_sink_ready;
 K_SEM_DEFINE(storage_first_attempt, 0, 1);
@@ -48,16 +54,43 @@ static atomic_t storage_sink_high_water;
 static atomic_t storage_sink_close_errors;
 static atomic_t storage_sink_failed_records;
 static atomic_t storage_sink_uncommitted;
-enum { RECORDING_RUN, RECORDING_STOP_REQUESTED, RECORDING_STOPPED };
 static atomic_t storage_sink_state;
 static atomic_t storage_sink_inflight;
 static atomic_t storage_sink_pause_result;
+static atomic_t storage_sink_rotate_result;
+static atomic_t storage_sink_start_result;
+static atomic_t storage_start_waiter;
 K_SEM_DEFINE(storage_pause_ack, 0, 1);
+K_SEM_DEFINE(storage_rotate_ack, 0, 1);
+K_SEM_DEFINE(storage_start_ack, 0, 1);
 K_MUTEX_DEFINE(storage_control_lock);
 static atomic_t storage_sink_drop_count;
 static atomic_t storage_sink_sample_count;
 static atomic_t storage_sink_write_errors;
 static atomic_t storage_sink_last_error;
+
+static void update_stream_meta(bool motion, const char *name)
+{
+    k_spinlock_key_t key = k_spin_lock(&status_meta_lock);
+    char *dst = motion ? status_motion_file : status_power_file;
+    if (name && name[0]) {
+        snprintk(dst, sizeof(status_motion_file), "%s", name);
+    } else {
+        dst[0] = '\0';
+    }
+    k_spin_unlock(&status_meta_lock, key);
+}
+
+static void refresh_sd_space(void)
+{
+    uint64_t free_b = 0, total_b = 0;
+    if (storage_fs_statvfs(&free_b, &total_b) == 0) {
+        k_spinlock_key_t key = k_spin_lock(&status_meta_lock);
+        status_free_bytes = free_b;
+        status_total_bytes = total_b;
+        k_spin_unlock(&status_meta_lock, key);
+    }
+}
 
 static int storage_write_all(struct log_stream *stream, const char *data, size_t len)
 {
@@ -83,12 +116,18 @@ static int sync_stream(struct log_stream *stream)
     }
     return ret;
 }
-static int close_stream(struct log_stream *stream)
+static int close_stream(struct log_stream *stream, bool motion)
 {
-    if (!stream->open) return 0;
+    if (!stream->open) {
+        stream->name[0] = '\0';
+        update_stream_meta(motion, NULL);
+        return 0;
+    }
     int ret = sync_stream(stream);
     int close_ret = storage_fs_close(&stream->file);
     stream->open = false;
+    stream->name[0] = '\0';
+    update_stream_meta(motion, NULL);
     if (stream->pending) atomic_add(&storage_sink_uncommitted, stream->pending);
     stream->pending = 0;
     if (close_ret < 0) atomic_inc(&storage_sink_close_errors);
@@ -97,9 +136,9 @@ static int close_stream(struct log_stream *stream)
 static int storage_sink_close_file(void)
 {
     atomic_clear(&storage_sink_ready);
-    int ret = close_stream(&power_log);
+    int ret = close_stream(&power_log, false);
 #if defined(CONFIG_GDL_MOTION_SOURCE)
-    int mret = close_stream(&motion_log);
+    int mret = close_stream(&motion_log, true);
     if (!ret) ret = mret;
 #endif
     if (ret < 0) { atomic_set(&storage_sink_last_error, ret); storage_fs_note_error(ret); }
@@ -148,8 +187,11 @@ static int open_stream(struct log_stream *stream, bool motion)
 #endif
     ret = storage_write_all(stream, schema, strlen(schema));
     if (!ret) ret = storage_fs_sync(&stream->file);
-    if (ret < 0) { (void)close_stream(stream); return ret; }
+    if (ret < 0) { (void)close_stream(stream, motion); return ret; }
     stream->last_sync_ms = k_uptime_get();
+    const char *base = strrchr(path, '/');
+    snprintk(stream->name, sizeof(stream->name), "%s", base ? base + 1 : path);
+    update_stream_meta(motion, stream->name);
     LOG_INF("CSV sink opened: %s", path);
     return 0;
 }
@@ -165,6 +207,7 @@ static int storage_sink_open_log_file(void)
     ret = open_stream(&motion_log, true);
     if (ret < 0) goto fail;
 #endif
+    refresh_sd_space();
     atomic_set(&storage_sink_ready, 1);
     atomic_clear(&storage_sink_last_error);
     return 0;
@@ -263,8 +306,8 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
     for (;;) {
         int ret;
         atomic_val_t state = atomic_get(&storage_sink_state);
-        if (state == RECORDING_STOPPED) { k_sleep(K_MSEC(100)); continue; }
-        if (state == RECORDING_STOP_REQUESTED && !atomic_get(&storage_sink_inflight)) {
+        if (state == STORAGE_RECORDING_STOPPED) { k_sleep(K_MSEC(50)); continue; }
+        if (state == STORAGE_RECORDING_STOPPING && !atomic_get(&storage_sink_inflight)) {
             if (!atomic_get(&storage_sink_ready) || !k_msgq_num_used_get(&storage_sink_queue)) {
                 k_mutex_lock(&storage_io_lock, K_FOREVER);
                 bool pending = k_msgq_num_used_get(&storage_sink_queue) != 0;
@@ -277,10 +320,27 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
                     if (!close_ret) close_ret = -EIO;
                 }
                 atomic_set(&storage_sink_pause_result, close_ret);
-                atomic_set(&storage_sink_state, RECORDING_STOPPED);
+                atomic_set(&storage_sink_state, STORAGE_RECORDING_STOPPED);
                 k_mutex_unlock(&storage_io_lock);
                 k_sem_give(&storage_pause_ack);
                 if (first) { k_sem_give(&storage_first_attempt); first = false; }
+                continue;
+            }
+        }
+        if (state == STORAGE_RECORDING_ROTATING && !atomic_get(&storage_sink_inflight)) {
+            if (!atomic_get(&storage_sink_ready) || !k_msgq_num_used_get(&storage_sink_queue)) {
+                k_mutex_lock(&storage_io_lock, K_FOREVER);
+                bool pending = k_msgq_num_used_get(&storage_sink_queue) != 0;
+                bool was_ready = atomic_get(&storage_sink_ready) != 0;
+                int close_ret = storage_sink_close_file();
+                int open_ret = (!close_ret && !pending && was_ready)
+                               ? storage_sink_open_log_file()
+                               : (close_ret ? close_ret : -EIO);
+                int rotate_ret = close_ret ? close_ret : open_ret;
+                atomic_set(&storage_sink_rotate_result, rotate_ret);
+                atomic_set(&storage_sink_state, STORAGE_RECORDING_RUNNING);
+                k_mutex_unlock(&storage_io_lock);
+                k_sem_give(&storage_rotate_ack);
                 continue;
             }
         }
@@ -289,6 +349,10 @@ static void storage_sink_thread_entry(void *arg1, void *arg2, void *arg3)
             ret = storage_sink_open_log_file();
             k_mutex_unlock(&storage_io_lock);
             if (first) { k_sem_give(&storage_first_attempt); first = false; }
+            if (atomic_cas(&storage_start_waiter, 1, 0)) {
+                atomic_set(&storage_sink_start_result, ret);
+                k_sem_give(&storage_start_ack);
+            }
             if (ret < 0) {
                 atomic_set(&storage_sink_last_error, ret);
                 LOG_WRN("SD mount/open failed: %d", ret);
@@ -342,7 +406,7 @@ int storage_sink_init(void)
 static int enqueue_record(const struct measurement_record *record)
 {
     atomic_inc(&storage_sink_inflight);
-    if (atomic_get(&power_logger_sinks_suspended) || atomic_get(&storage_sink_state) != RECORDING_RUN || !atomic_get(&storage_sink_ready)) {
+    if (atomic_get(&power_logger_sinks_suspended) || atomic_get(&storage_sink_state) != STORAGE_RECORDING_RUNNING || !atomic_get(&storage_sink_ready)) {
         atomic_inc(&storage_sink_not_recording);
         atomic_dec(&storage_sink_inflight);
         return -EAGAIN;
@@ -372,17 +436,21 @@ int storage_sink_write_motion(const struct motion_sample *sample)
     return enqueue_record(&record);
 }
 #endif
-/* Local/physical maintenance only. New samples continue to other sinks.
+/* Shared recording control for UART maintenance and local Web API.
  * Timeout deliberately leaves admission stopped; resume after worker ACK. */
 int storage_sink_pause(void)
 {
     k_mutex_lock(&storage_control_lock, K_FOREVER);
     int ret;
-    if (atomic_get(&storage_sink_state) == RECORDING_STOPPED) ret = atomic_get(&storage_sink_pause_result);
-    else {
-        if (atomic_get(&storage_sink_state) == RECORDING_RUN) {
+    atomic_val_t st = atomic_get(&storage_sink_state);
+    if (st == STORAGE_RECORDING_STOPPED) {
+        ret = atomic_get(&storage_sink_pause_result);
+    } else if (st == STORAGE_RECORDING_ROTATING) {
+        ret = -EBUSY;
+    } else {
+        if (st == STORAGE_RECORDING_RUNNING) {
             k_sem_reset(&storage_pause_ack);
-            atomic_set(&storage_sink_state, RECORDING_STOP_REQUESTED);
+            atomic_set(&storage_sink_state, STORAGE_RECORDING_STOPPING);
         }
         ret = k_sem_take(&storage_pause_ack, K_SECONDS(5));
         if (!ret) ret = atomic_get(&storage_sink_pause_result);
@@ -394,8 +462,36 @@ int storage_sink_resume(void)
 {
     k_mutex_lock(&storage_control_lock, K_FOREVER);
     int ret = 0;
-    if (atomic_get(&storage_sink_state) != RECORDING_STOPPED) ret = -EBUSY;
-    else atomic_set(&storage_sink_state, RECORDING_RUN);
+    if (atomic_get(&storage_sink_state) != STORAGE_RECORDING_STOPPED) {
+        ret = -EBUSY;
+    } else {
+        k_sem_reset(&storage_start_ack);
+        atomic_set(&storage_start_waiter, 1);
+        atomic_set(&storage_sink_state, STORAGE_RECORDING_RUNNING);
+        ret = k_sem_take(&storage_start_ack, K_SECONDS(3));
+        atomic_clear(&storage_start_waiter);
+        if (!ret) ret = atomic_get(&storage_sink_start_result);
+    }
+    k_mutex_unlock(&storage_control_lock);
+    return ret;
+}
+int storage_sink_rotate(void)
+{
+    k_mutex_lock(&storage_control_lock, K_FOREVER);
+    int ret;
+    atomic_val_t st = atomic_get(&storage_sink_state);
+    if (st == STORAGE_RECORDING_STOPPED) {
+        ret = -EAGAIN;
+    } else if (st != STORAGE_RECORDING_RUNNING) {
+        ret = -EBUSY;
+    } else if (!atomic_get(&storage_sink_ready)) {
+        ret = -ENODEV;
+    } else {
+        k_sem_reset(&storage_rotate_ack);
+        atomic_set(&storage_sink_state, STORAGE_RECORDING_ROTATING);
+        ret = k_sem_take(&storage_rotate_ack, K_SECONDS(5));
+        if (!ret) ret = atomic_get(&storage_sink_rotate_result);
+    }
     k_mutex_unlock(&storage_control_lock);
     return ret;
 }
@@ -435,24 +531,51 @@ int storage_sink_get_status(struct storage_sink_status *status)
 	status->ready = atomic_get(&storage_sink_ready) != 0;
 	status->mounted = fs_status.mounted;
 	status->file_open = status->ready;
+	status->state = (enum storage_recording_state)atomic_get(&storage_sink_state);
 	status->samples_written = atomic_get(&storage_sink_sample_count);
-    status->samples_synced = atomic_get(&storage_sink_synced);
-    status->not_recording = atomic_get(&storage_sink_not_recording);
-    status->queue_high_water = atomic_get(&storage_sink_high_water);
-    status->write_errors = atomic_get(&storage_sink_write_errors);
-    status->close_errors = atomic_get(&storage_sink_close_errors);
-    status->failed_records = atomic_get(&storage_sink_failed_records);
-    status->uncommitted = atomic_get(&storage_sink_uncommitted);
-    status->paused = atomic_get(&storage_sink_state) == RECORDING_STOPPED;
-    status->queue_used = k_msgq_num_used_get(&storage_sink_queue);
+	status->samples_synced = atomic_get(&storage_sink_synced);
+	status->not_recording = atomic_get(&storage_sink_not_recording);
+	status->queue_high_water = atomic_get(&storage_sink_high_water);
+	status->write_errors = atomic_get(&storage_sink_write_errors);
+	status->close_errors = atomic_get(&storage_sink_close_errors);
+	status->failed_records = atomic_get(&storage_sink_failed_records);
+	status->uncommitted = atomic_get(&storage_sink_uncommitted);
+	status->paused = status->state == STORAGE_RECORDING_STOPPED;
+	status->queue_used = k_msgq_num_used_get(&storage_sink_queue);
 	status->queue_drops = (uint32_t)atomic_get(&storage_sink_drop_count);
 	status->last_error = atomic_get(&storage_sink_last_error);
+	k_spinlock_key_t key = k_spin_lock(&status_meta_lock);
+	status->free_bytes = status_free_bytes;
+	status->total_bytes = status_total_bytes;
+	memcpy(status->motion_file, status_motion_file, sizeof(status->motion_file));
+	memcpy(status->power_file, status_power_file, sizeof(status->power_file));
+	k_spin_unlock(&status_meta_lock, key);
 	return 0;
 }
 
 #else
 
 int storage_sink_init(void)
+{
+	return -ENOTSUP;
+}
+
+int storage_sink_wait_startup(void)
+{
+	return -ENOTSUP;
+}
+
+int storage_sink_pause(void)
+{
+	return -ENOTSUP;
+}
+
+int storage_sink_resume(void)
+{
+	return -ENOTSUP;
+}
+
+int storage_sink_rotate(void)
 {
 	return -ENOTSUP;
 }
@@ -475,3 +598,19 @@ int storage_sink_get_status(struct storage_sink_status *status)
 }
 
 #endif
+
+const char *storage_recording_state_str(enum storage_recording_state state)
+{
+	switch (state) {
+	case STORAGE_RECORDING_RUNNING:
+		return "running";
+	case STORAGE_RECORDING_STOPPING:
+		return "stopping";
+	case STORAGE_RECORDING_ROTATING:
+		return "rotating";
+	case STORAGE_RECORDING_STOPPED:
+		return "stopped";
+	default:
+		return "unknown";
+	}
+}

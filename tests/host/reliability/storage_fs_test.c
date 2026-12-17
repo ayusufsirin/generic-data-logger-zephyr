@@ -8,12 +8,13 @@
 #include "storage_fs.h"
 #include "storage_policy.h"
 extern struct k_mutex fs_lock;
-static int mounts, unmounts, open_count, dirs, mount_result, unmount_result, close_result, sync_result;
+static int mounts, unmounts, open_count, dirs, mount_result, unmount_result, close_result, sync_result, statvfs_result;
 static bool mounted, short_write;
 static void locked(void){assert(fs_lock.held);}
 int fs_mount(struct fs_mount_t *m){locked();assert(m->flags & FS_MOUNT_FLAG_NO_FORMAT);mounts++;if(mount_result)return mount_result;assert(!mounted);mounted=true;return 0;}
 int fs_unmount(struct fs_mount_t *m){locked();(void)m;unmounts++;assert(!open_count&&!dirs);if(unmount_result)return unmount_result;assert(mounted);mounted=false;return 0;}
 int fs_stat(const char *p,struct fs_dirent *e){locked();assert(mounted);(void)p;e->size=10;return 0;}
+int fs_statvfs(const char *p,struct fs_statvfs *s){locked();assert(mounted);(void)p;if(statvfs_result)return statvfs_result;s->f_bsize=512;s->f_frsize=4096;s->f_blocks=1000;s->f_bfree=250;return 0;}
 int fs_open(struct fs_file_t *f,const char *p,fs_mode_t mode){locked();assert(mounted);(void)p;(void)mode;f->open=1;open_count++;return 0;}
 int fs_close(struct fs_file_t *f){locked();assert(f->open);f->open=0;open_count--;return close_result;}
 ssize_t fs_read(struct fs_file_t *f,void *p,size_t n){locked();assert(f->open);memset(p,0,n);return (ssize_t)n;}
@@ -49,8 +50,12 @@ int main(void){
     assert(storage_fs_quiesce()==-EBUSY);assert(storage_fs_stat("/SD:/log_0002.csv",&e)==-ENODEV);
     close_result=-EIO;assert(storage_fs_close(&reader)==-EIO);assert(storage_fs_close(&reader)==-EBADF);
     close_result=0;assert(storage_fs_quiesce()==0&&!mounted);
+    uint64_t free_b=1, total_b=1;
+    assert(storage_fs_statvfs(&free_b,&total_b)==-ENODEV);
     assert(storage_fs_open(&reader,"/SD:/log_0001.csv",FS_O_READ)==-ENODEV);
     assert(storage_fs_ensure_ready()==0&&mounted);
+    assert(storage_fs_statvfs(&free_b,&total_b)==0&&free_b==250ULL*4096ULL&&total_b==1000ULL*4096ULL);
+    statvfs_result=-EIO;assert(storage_fs_statvfs(&free_b,&total_b)==-EIO);statvfs_result=0;
     assert(gdl_log_name("log_0001.csv")&&gdl_log_name("motion_012345.csv"));
     assert(!gdl_log_name(NULL)&&!gdl_log_name("")&&!gdl_log_name("log_1.csv"));
     assert(!gdl_log_name("../motion_0001.csv")&&!gdl_log_name("log_0001.csv/../x"));

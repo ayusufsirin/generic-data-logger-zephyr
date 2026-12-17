@@ -181,6 +181,22 @@ int storage_fs_closedir(struct fs_dir_t *dir)
     k_mutex_unlock(&fs_lock);
     return ret;
 }
+int storage_fs_statvfs(uint64_t *free_bytes, uint64_t *total_bytes)
+{
+    if (!free_bytes || !total_bytes) return -EINVAL;
+    k_mutex_lock(&fs_lock, K_FOREVER);
+    int ret = mounted && !remount && !quiesced ? 0 : -ENODEV;
+    if (!ret) {
+        struct fs_statvfs stat;
+        ret = fs_statvfs(MOUNT_POINT, &stat);
+        if (!ret) {
+            *free_bytes = (uint64_t)stat.f_bfree * (uint64_t)stat.f_frsize;
+            *total_bytes = (uint64_t)stat.f_blocks * (uint64_t)stat.f_frsize;
+        }
+    }
+    k_mutex_unlock(&fs_lock);
+    return ret;
+}
 void storage_fs_note_error(int error)
 {
     if (error >= 0) return;
