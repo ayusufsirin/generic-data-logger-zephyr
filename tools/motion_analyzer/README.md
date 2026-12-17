@@ -1,45 +1,70 @@
 # Generic Data Logger — 3D EKF & Mechanical Damping Analyzer (Docker)
 
-Tamamen Docker içinde çalışan, **CSV kayıtları** (`motion_XXXX.csv`) ve **canlı MQTT akışı** (`motion/sample`) için ortak **Adapter** mimarili 3D yönelim (Error-State Quaternion EKF) ve mekanik sönümleme (damping) analiz aracı.
+Tamamen Docker içinde çalışan, **CSV kayıtları** (`motion_XXXX.csv`) ve **canlı MQTT akışı** (`motion/sample`) için ortak **Adapter** mimarili 3D yönelim (Error-State Quaternion EKF), 3D salınım pozisyonu (*Heave / Sway / Surge*) ve mekanik sönümleme (*damping*) analiz aracı.
 
-Görselleştirme için hazır **Rerun Web Viewer** (`http://localhost:9090`) kullanılır:
-- 3D gövde/platform + direk izi + yerçekimi arındırılmış dinamik ivme vektörü
-- 2D zaman serileri (Roll/Pitch/Yaw, bias-arındırılmış $\omega$, açısal ivme $\alpha$, 3 ivmeölçer karşılaştırması)
-- **Hem CSV hem canlı MQTT modunda ileri-geri sarma (timeline scrubbing)**
-- Mekanik damper boyutlandırma raporu ($f_n$, periyot $T$, sönüm oranı $\zeta$, logaritmik azalma $\delta$, RMS, peak-to-peak, $\omega_{\max}$, $\alpha_{\max}$)
+Görselleştirme için hazır **Rerun Web Viewer** kullanılır:
+- **Tarayıcı adresi (her iki modda aynı):**
+  `http://localhost:9090/?url=rerun%2Bhttp%3A%2F%2Flocalhost%3A9876%2Fproxy`
+- **3D Sahne:** Dönen ve 3D öteleme yapan gövde/direk + turkuaz 3D salınım yolu (`world/position_path`) + dinamik ivme vektörü
+- **2D Zaman Serileri:** Roll/Pitch/Yaw, 3D salınım yer değiştirmesi (`Surge X / Sway Y / Heave Z`), açısal hız ($\omega$), açısal ivme ($\alpha$), canlı damping metrikleri ve 3 ivmeölçer karşılaştırması
+- **İleri-Geri Sarma:** Hem kayıtlı CSV hem canlı MQTT modunda timeline üzerinden kare kare geri/ileri sarma
+- **Mekanik Damper Raporu:** Baskın frekans ($f_n$), periyot ($T$), sönüm oranı ($\zeta$), logaritmik azalma ($\delta$), RMS, peak-to-peak, $\omega_{\max}$ ve $\alpha_{\max}$
 
-## Hızlı Kullanım (Sadece Docker)
+---
 
-### 1. İmajı oluştur ve birim testlerini çalıştır
+## Kurulum ve Test (İlk Seferde)
+
 ```bash
 cd tools/motion_analyzer
 docker compose build
 docker run --rm --entrypoint pytest gdl-motion-analyzer:latest -v
 ```
 
-### 2. Canlı MQTT (ESP32-S2 → Mosquitto → 3D Rerun + Otomatik CSV Arşivi)
+---
+
+## Canlı MQTT ↔ CSV Oynatma Arasında Geçiş
+
+İki mod aynı `9090 / 9876` portlarını kullandığı için mod değiştirirken önce çalışan servisi durdurup diğerini başlat:
+
+### Canlı MQTT'ye Geç (ESP32-S2 → Mosquitto → 3D Rerun)
 Bilgisayar ESP32-S2 AP'sine (`Generic-Data-Logger`, `192.168.4.11`) bağlıyken:
 ```bash
 cd tools/motion_analyzer
-docker compose up mosquitto analyzer-mqtt
+docker compose --profile csv down
+docker compose up -d mosquitto analyzer-mqtt
 ```
-Tarayıcıda logda yazan **`http://localhost:9090/...`** adresini aç.
-Canlı akış aynı zamanda `tools/motion_analyzer/data/live_session.csv` dosyasına da kaydedilir.
+- Tarayıcıda **`F5`** yap (`http://localhost:9090/?url=rerun%2Bhttp%3A%2F%2Flocalhost%3A9876%2Fproxy`).
+- Canlı logları izlemek için: `docker compose logs -f analyzer-mqtt`
+- Canlı akış aynı zamanda otomatik olarak `tools/motion_analyzer/data/live_session.csv` dosyasına kaydedilir.
 
-### 3. Kayıtlı CSV Oynatma ve Analiz
-CSV dosyanı `tools/motion_analyzer/data/` içine koy (ör. `motion_0005.csv`), ardından:
+### Kayıtlı CSV Oynatmaya Geç
+Oynatmak istediğin CSV dosyasını `tools/motion_analyzer/data/` içine koy (ör. `motion_0005.csv` veya canlı oturumdan kaydedilen `live_session.csv`):
 ```bash
 cd tools/motion_analyzer
+docker compose --profile csv down
 CSV_FILE=motion_0005.csv docker compose --profile csv up analyzer-csv
 ```
-Tarayıcıda logda yazan **`http://localhost:9090/...`** adresini açarak 3D salınımı ve zaman serilerini ileri-geri sarabilirsin.
+Tarayıcıda **`F5`** yap — tüm kayıt anında yüklenir, alttaki timeline çubuğundan ileri-geri sarabilirsin.
 
-### 4. Hızlı Headless Damping Raporu (Tarayıcı açmadan)
+### Her Şeyi Kapat
 ```bash
+cd tools/motion_analyzer
+docker compose --profile csv down
+```
+
+---
+
+## Hızlı Headless Damping Raporu (Tarayıcı Açmadan)
+
+```bash
+cd tools/motion_analyzer
 docker run --rm -v "$(pwd)/data:/data" gdl-motion-analyzer:latest \
   csv /data/motion_0005.csv --no-viewer --report-json /data/report.json
 ```
 
-## Notlar
-- Varsayılan EKF modu **6-DoF** (`MPU6050` ivmeölçer + jiroskop). Manyetometre (`LSM303DLHC`) isteğe bağlı `--use-mag` bayrağıyla açılır.
-- Bozuk SD karttan gelen `0x00` dolu veya yarım kalmış satırlar güvenli şekilde atlanır ve uyarı olarak raporlanır.
+---
+
+## Faydalı Bayraklar ve Fiziksel Notlar
+- **6-DoF varsayılan:** Ana sensör `MPU6050` (accel + gyro). Manyetometre (`LSM303DLHC`) isteğe bağlı `--use-mag` ile açılır.
+- **3D Pozisyon Yolu (Drift'siz Salınım):** Saf IMU ile GPS gibi mutlak konum çift integralde hızla kaydığı için burada denizcilik standardı yüksek-geçiren + sızıntılı (*leaky*) çift entegratör kullanılır. Periyodik salınımı (*heave/sway/surge*) yakalar, durunca merkeze geri döner. Sadece yerinde dönme görmek istersen `--no-position` ekle.
+- **Bozuk SD Kart Toleransı:** `0x00` dolu veya yarım kalmış CSV satırları çökmeden atlanır ve uyarı olarak raporlanır.
