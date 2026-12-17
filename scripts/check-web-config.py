@@ -30,6 +30,8 @@ def check_config(config_text, diagnostics=False, i2c=False):
     require("CONFIG_HTTP_SERVER_RESOURCE_WILDCARD", "y")
     require("CONFIG_NET_LOG", "y")
     require("CONFIG_NET_IPV4", "y")
+    if config.get("CONFIG_NET_IPV6") == "y":
+        raise ValueError("CONFIG_NET_IPV6: must be disabled on IPv4-only AP builds")
     minimum("CONFIG_ZVFS_EVENTFD_MAX", 4)
     services = minimum("CONFIG_HTTP_SERVER_NUM_SERVICES", 1)
     clients = minimum("CONFIG_HTTP_SERVER_MAX_CLIENTS", 2)

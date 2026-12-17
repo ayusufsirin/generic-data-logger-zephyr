@@ -44,6 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
             ("CONFIG_ZVFS_POLL_MAX", "3", "CONFIG_ZVFS_POLL_MAX"),
             ("CONFIG_NET_MAX_CONTEXTS", "6", "CONFIG_NET_MAX_CONTEXTS"),
             ("CONFIG_NET_MAX_CONN", "8", "CONFIG_NET_MAX_CONN"),
+            ("CONFIG_NET_IPV6", "y", "CONFIG_NET_IPV6"),
             ("CONFIG_NET_HTTP_SERVER_LOG_LEVEL", "0", "HTTP log level")):
         run(normal + f"\n{key}={value}\n", ok=False, failure=expected)
     run(normal + "\nCONFIG_HTTP_SERVER_MAX_CLIENTS=8\n", ok=False,
