@@ -11,3 +11,7 @@ fi
 
 west update
 west zephyr-export
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Any subsequent 'west update' may reset modules/hal/espressif; reapply cleanly.
+python3 "$SCRIPT_DIR/prepare-hal-espressif.py" --apply

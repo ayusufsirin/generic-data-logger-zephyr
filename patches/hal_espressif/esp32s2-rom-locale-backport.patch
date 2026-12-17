@@ -1,0 +1,62 @@
+diff --git a/components/esp_rom/esp32s2/ld/esp32s2.rom.libc-funcs.ld b/components/esp_rom/esp32s2/ld/esp32s2.rom.libc-funcs.ld
+index 68ff16e9c8..b18ee599aa 100644
+--- a/components/esp_rom/esp32s2/ld/esp32s2.rom.libc-funcs.ld
++++ b/components/esp_rom/esp32s2/ld/esp32s2.rom.libc-funcs.ld
+@@ -18,11 +18,13 @@ PROVIDE ( __assert_func = 0x4001a408 );
+ bzero = 0x400078c8;
+ div = 0x40000620;
+ isascii = 0x4001aaec;
+-isblank = 0x400078f8;
+-iscntrl = 0x40007918;
+-isgraph = 0x40007968;
+-isprint = 0x40007980;
+-ispunct = 0x40007994;
++/* Zephyr: locale-dependent ROM call, provided by the selected libc */
++/* isblank = 0x400078f8; */
++/* iscntrl = 0x40007918; */
++/* isgraph = 0x40007968; */
++/* isprint = 0x40007980; */
++/* ispunct = 0x40007994; */
++
+ labs = 0x40000648;
+ ldiv = 0x40000650;
+ PROVIDE ( longjmp = 0x400005a4 );
+diff --git a/components/esp_rom/esp32s2/ld/esp32s2.rom.newlib-reent-funcs.ld b/components/esp_rom/esp32s2/ld/esp32s2.rom.newlib-reent-funcs.ld
+index f1b3ce123f..1f1a25be1d 100644
+--- a/components/esp_rom/esp32s2/ld/esp32s2.rom.newlib-reent-funcs.ld
++++ b/components/esp_rom/esp32s2/ld/esp32s2.rom.newlib-reent-funcs.ld
+@@ -48,19 +48,21 @@ PROVIDE ( _strdup_r = 0x40007d98 );
+ PROVIDE ( __locale_ctype_ptr = 0x40001c2c );
+ PROVIDE ( __locale_ctype_ptr_l = 0x40001c24 );
+ PROVIDE ( __locale_mb_cur_max = 0x40001c0c );
+-strcasecmp = 0x40007b38;
+-strcasestr = 0x40007b7c;
+-tolower = 0x40008158;
+-toupper = 0x40008174;
+-isalnum = 0x400078d8;
+-isalpha = 0x400078e8;
+-isdigit = 0x40007930;
+-islower = 0x40007948;
+-isspace = 0x400079ac;
+-isupper = 0x400079c4;
++/* Zephyr: locale-dependent ROM call, provided by the selected libc */
++/* strcasecmp  = 0x40007b38; */
++/* strcasestr  = 0x40007b7c; */
++/* tolower     = 0x40008158; */
++/* toupper     = 0x40008174; */
++/* isalnum     = 0x400078d8; */
++/* isalpha     = 0x400078e8; */
++/* isdigit     = 0x40007930; */
++/* islower     = 0x40007948; */
++/* isspace     = 0x400079ac; */
++/* isupper     = 0x400079c4; */
++/* strlwr      = 0x40007e68; */
++/* strncasecmp = 0x40007e94; */
++/* strupr      = 0x40008084; */
++
+ strcoll = 0x40007ce8;
+-strlwr = 0x40007e68;
+-strncasecmp = 0x40007e94;
+-strupr = 0x40008084;
+ PROVIDE ( hmac_md5 = 0x40005490 );
+ PROVIDE ( hmac_md5_vector = 0x400053a0 );
