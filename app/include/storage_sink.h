@@ -43,7 +43,22 @@ struct storage_sink_status {
 	char power_file[32];
 };
 
-const char *storage_recording_state_str(enum storage_recording_state state);
+static inline const char *storage_recording_state_str(enum storage_recording_state state)
+{
+	switch (state) {
+	case STORAGE_RECORDING_RUNNING:
+		return "running";
+	case STORAGE_RECORDING_STOPPING:
+		return "stopping";
+	case STORAGE_RECORDING_ROTATING:
+		return "rotating";
+	case STORAGE_RECORDING_STOPPED:
+		return "stopped";
+	default:
+		return "unknown";
+	}
+}
+
 int storage_sink_get_status(struct storage_sink_status *status);
 
 #ifdef __cplusplus
