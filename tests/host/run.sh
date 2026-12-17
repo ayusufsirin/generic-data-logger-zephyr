@@ -33,6 +33,7 @@ python3 tests/host/check_build_profiles.py
 python3 tests/host/check_motion_driver_config.py
 python3 tests/host/check_web_config.py
 python3 tests/host/check_hal_backport.py
+python3 tests/host/check_rom_libc.py
 python3 tests/host/check_west_provenance.py
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
   -Itests/host/reliability/include -Iapp/include \

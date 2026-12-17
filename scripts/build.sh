@@ -1,10 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HAL_PREP_TOOL="${GDL_HAL_PREP_TOOL:-$SCRIPT_DIR/prepare-hal-espressif.py}"
+ROM_LIBC_TOOL="${GDL_ROM_LIBC_TOOL:-$SCRIPT_DIR/check-rom-libc.py}"
+
 BOARD="${BOARD:-esp32s2_lolin_mini}"
 BOARD_SLUG="${BOARD//\//_}"
 BUILD_DIR="${BUILD_DIR:-build/$BOARD_SLUG}"
 PROFILE="${PROFILE:-power_logger}"
+
+prepare_target_hal() {
+  python3 "$HAL_PREP_TOOL" --apply --board "$BOARD"
+}
+
+verify_target_elf() {
+  case "${BOARD,,}" in
+    esp32s2*)
+      python3 "$ROM_LIBC_TOOL" "$BUILD_DIR"
+      ;;
+  esac
+}
+
 if [[ "$PROFILE" == motion_logger || "$PROFILE" == combined_logger ]]; then
   if [[ "$BOARD" != esp32s2_lolin_mini ]]; then
     echo "Motion profiles currently support esp32s2_lolin_mini only" >&2; exit 2
@@ -63,9 +80,11 @@ if [[ "$PROFILE" == motion_logger || "$PROFILE" == combined_logger ]]; then
     : "${EXTRA_DTC_OVERLAY_FILE:?Set matching EXTRA_DTC_OVERLAY_FILE for custom motion fragments}"
   fi
   if [[ -n "${GDL_EXTRA_CONF_FILE:-}" ]]; then EXTRA_CONF_FILE="$EXTRA_CONF_FILE;$GDL_EXTRA_CONF_FILE"; fi
+  prepare_target_hal
   west build -s app -b "$BOARD" -d "$BUILD_DIR" -p always -- \
     -DEXTRA_CONF_FILE="$EXTRA_CONF_FILE" \
     -DEXTRA_DTC_OVERLAY_FILE="$EXTRA_DTC_OVERLAY_FILE"
+  verify_target_elf
   exit 0
 fi
 if [[ "$PROFILE" != power_logger ]]; then echo "Unknown PROFILE: $PROFILE" >&2; exit 2; fi
@@ -88,6 +107,8 @@ fi
 EXTRA_DTC_OVERLAY_FILE="${EXTRA_DTC_OVERLAY_FILE:-overlays/${BOARD_SLUG}_real_adc.overlay.example}"
 if [[ -n "${GDL_EXTRA_CONF_FILE:-}" ]]; then EXTRA_CONF_FILE="$EXTRA_CONF_FILE;$GDL_EXTRA_CONF_FILE"; fi
 
+prepare_target_hal
 west build -s app -b "$BOARD" -d "$BUILD_DIR" -p always -- \
   -DEXTRA_CONF_FILE="$EXTRA_CONF_FILE" \
   -DEXTRA_DTC_OVERLAY_FILE="$EXTRA_DTC_OVERLAY_FILE"
+verify_target_elf
