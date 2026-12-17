@@ -40,6 +40,10 @@ mechanism is verified from upstream source, not yet measured on this board.
 
 Expect `Initialized HTTP Service 0.0.0.0:80` from `net_http_server` on the
 diagnostic build. This is distinct from the earlier application start request.
+On ESP32-S2 with Zephyr `v4.4.0` / SDK `1.0.1` Picolibc, ensure the build
+passed `scripts/check-rom-libc.py` (automatic in `./scripts/build.sh` and
+revalidated before `west flash --no-rebuild` in `./scripts/flash.sh`) so
+`on_header_field` resolves `strcasecmp` from Picolibc rather than ESP32-S2 ROM.
 Then open `http://192.168.4.1/api/health` and the dashboard; verify closed-log
 download, active-file protection, and acquisition counters under load.
 

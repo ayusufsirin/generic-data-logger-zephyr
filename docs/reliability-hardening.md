@@ -1,8 +1,12 @@
 # Reliability hardening — integrated qualification candidate
 
-Branch: `feature/reliability-hardening`; base `332e719eac1daec0153e145f544f8644c5c68e53`.
+Branch: `feature/reliability-hal-backport`; based on `feature/reliability-hardening` (`05f4627bef823990cefa7c26227eb339e34dfaf7`).
 Scope: shared power, motion and combined services. This is not a release.
-No Zephyr dependency patches, changes to the west manifest, or boot partition
+Includes a scoped, version-controlled upstream Espressif HAL ROM libc backport
+(`patches/hal_espressif/esp32s2-rom-locale-backport.patch`, upstream commit
+`b4dbf5eaf77c781e8ac59a18a46702fbaef77f4e`) applied reproducibly to the pinned
+`hal_espressif` base (`b7953b8019361d09e613f7011d2ccc41b984d087`). No Zephyr
+core/driver patches, west manifest changes, SDK changes, or boot partition
 changes are included. Prior sensor fixes (deferred LSM303 init, ADXL345 100 Hz,
 75 Hz magnetometer with bounded retries) remain unchanged.
 
@@ -52,10 +56,37 @@ motion candidate (no flashing in the build script):
 INTEGRATED_ONLY=1 ./scripts/check-reliability-builds.sh
 ```
 
-Build logs, generated `.config`, devicetree and frozen manifest go to
-`build/reliability-validation`. Run without `INTEGRATED_ONLY` for the target
-matrix, including power, combined, no-SD and opt-in diagnostics. If a target
-build fails, stop before flashing and collect the corresponding `.log`.
+Build logs, generated `.config`, devicetree, linker `.map`, ELF regression
+reports (`*.rom-libc.json`), SHA-256 digests, memory summary, and West/HAL
+provenance go to `build/reliability-validation`. Run without `INTEGRATED_ONLY`
+for the full target matrix, including the non-debug integrated motion variant
+(`motion-full-nodebug`), power, combined, no-SD, and opt-in diagnostics. If a
+target build fails, stop before flashing and collect the corresponding `.log`.
+
+### ESP32-S2 HAL ROM libc backport and ELF regression gate
+
+Pinned Zephyr `v4.4.0` (`hal_espressif` `b7953b8019361d09e613f7011d2ccc41b984d087`)
+strongly binds 18 locale-dependent ctype/case-conversion symbols (including
+`strcasecmp` and `strncasecmp`) to ESP32-S2 ROM addresses. Under Zephyr SDK
+`1.0.1` Picolibc, calling these ROM bindings faults (`EXCCAUSE 28`, `VADDR=0`)
+when ROM accesses uninitialized ROM libc locale state.
+
+- `./scripts/init-workspace.sh`, `./scripts/build.sh`, and
+  `./scripts/check-reliability-builds.sh` automatically invoke
+  `python3 scripts/prepare-hal-espressif.py --apply --board <board>` on
+  `esp32s2*` targets. The helper is idempotent and fails closed on wrong HAL
+  base commit, partial/corrupt patches, unexpected tracked edits, or untracked
+  collisions in `components/esp_rom/esp32s2/ld/`.
+- Users invoking `west build` directly (or running `west update` later) must
+  run `python3 scripts/prepare-hal-espressif.py --apply` first. See
+  [patches/hal_espressif/README.md](../patches/hal_espressif/README.md) for
+  exact upstream provenance, SHA-256 digests, and removal criteria.
+- Every ESP32-S2 build via `./scripts/build.sh` and every flash via
+  `./scripts/flash.sh` runs `python3 scripts/check-rom-libc.py <build_dir>`.
+  The gate rejects any `ABS`/ROM binding for the 18 symbols, requires an
+  executable selected-libc `strcasecmp` definition and non-ROM HTTP call target
+  on web-enabled images, and invokes `west flash --no-rebuild` after printing
+  the artifact SHA-256 digests so a stale or ungated binary cannot be flashed.
 
 Integrated web qualification includes native HTTP debug logging and UART net
 shell. Motion/combined additionally enable I2C shell. The web fragment reserves
