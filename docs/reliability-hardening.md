@@ -27,12 +27,16 @@ changes are included. Prior sensor fixes (deferred LSM303 init, ADXL345 100 Hz,
   scheduled preemptibly by Zephyr. Optional service failure does not block
   acquisition; storage startup wait bounded at two seconds. Offline admission
   is counted. Power uses absolute-period scheduling; calibration can interrupt it.
-- Local maintenance stop/drain/sync/close/unmount and restart into a new file.
-  No successful stop claim when timeout or close/unmount fails.
-- Native HTTP/1, embedded read-only dashboard, protected closed log access,
-  resource limits, AP/DHCP retry manager, MQTT loss accounting. Web download
-  streaming is still synchronous in the native server thread; simultaneous
-  service needs qualification. Default open AP is not an authenticated service.
+- Shared recording maintenance (`storage_sink.h`) for both UART (`gdl stop`,
+  `gdl start`, `gdl rotate`, `gdl status`) and local Web REST API
+  (`POST /api/recording/{stop,start,rotate}`): drain/sync/close/unmount on stop,
+  rotate to next file without unmounting, and explicit active filenames + SD
+  free space in status. No successful ACK when timeout or close/unmount fails.
+- Native HTTP/1, embedded dashboard with single-glance status bar, sensor
+  badges, protected closed log access, resource limits, IPv4-only AP/DHCP
+  (`CONFIG_NET_IPV6=n`), and MQTT loss accounting. Web download streaming is
+  still synchronous in the native server thread; simultaneous service needs
+  qualification. Destructive file deletion and OTA remain disabled.
 - Optional native task watchdog diagnostics (sampler progress only, no hardware
   watchdog or automatic reset) and Thread Analyzer configuration. Serial status
   uses coherent snapshots. No new high-rate UART motion stream in this candidate.

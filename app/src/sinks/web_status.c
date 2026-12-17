@@ -19,6 +19,7 @@
 LOG_MODULE_REGISTER(power_logger_web_status, LOG_LEVEL_INF);
 #define HAS_STORAGE (IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV) || IS_ENABLED(CONFIG_POWER_LOGGER_WEB_STATUS_SD_ASSETS))
 #define GET_ONLY BIT(HTTP_GET)
+#define POST_ONLY BIT(HTTP_POST)
 #define STATUS_METHODS (BIT(HTTP_GET) | BIT(HTTP_HEAD))
 static struct k_spinlock snapshot_lock;
 static struct power_sample power_snapshot;
@@ -42,24 +43,75 @@ static const struct http_header redirect_headers[] = {
 };
 static const char index_page[] =
     "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">"
-    "<title>Generic Data Logger</title><style>body{font:16px system-ui;margin:1.5rem;max-width:55rem}"
-    "pre{white-space:pre-wrap;background:#eee;padding:1rem}a{display:block;margin:.3rem}</style></head>"
-    "<body><h1>Generic Data Logger</h1><p>Live status; downloads contain closed sessions only.</p>"
+    "<title>Generic Data Logger</title><style>"
+    "body{font:15px system-ui;margin:1.2rem;max-width:56rem;color:#111}"
+    ".bar{display:flex;flex-wrap:wrap;gap:.5rem;margin:.8rem 0}"
+    ".b{padding:.35rem .65rem;border-radius:6px;background:#e5e7eb;font-weight:600;font-size:.9rem}"
+    ".ok{background:#d1fae5;color:#065f46}.warn{background:#fef3c7;color:#92400e}.err{background:#fee2e2;color:#991b1b}"
+    "button{padding:.5rem .9rem;border:1px solid #374151;border-radius:6px;background:#fff;cursor:pointer;font-weight:600}"
+    "button:disabled{opacity:.5;cursor:wait}"
+    "pre{white-space:pre-wrap;background:#f3f4f6;padding:.8rem;border-radius:6px;font-size:.85rem}a{display:block;margin:.3rem}"
+    "</style></head><body><h1>Generic Data Logger</h1>"
+    "<div id=sum class=bar><span class=b>Connecting...</span></div>"
+#if defined(CONFIG_GDL_MOTION_SOURCE)
+    "<div id=sens class=bar></div>"
+#endif
+#if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
+    "<div class=bar>"
+    "<button id=btn-rot>Yeni Oturum (Rotate)</button>"
+    "<button id=btn-stop>Kaydi Durdur (Stop)</button>"
+    "<button id=btn-start>Kaydi Baslat (Start)</button>"
+    "<span id=cmsg class=b style=display:none></span></div>"
+#endif
 #if defined(CONFIG_GDL_POWER_SOURCE)
     "<h2>Power</h2><pre id=p>Waiting</pre>"
 #endif
 #if defined(CONFIG_GDL_MOTION_SOURCE)
     "<h2>Motion</h2><pre id=m>Waiting</pre>"
 #endif
-    "<h2>Health</h2><pre id=h>Waiting</pre><button id=refresh>Refresh closed logs</button><div id=logs></div>"
-    "<script>async function timedFetch(url,ms){let c=new AbortController(),t=setTimeout(()=>c.abort(),ms);try{return await fetch(url,{cache:'no-store',signal:c.signal})}finally{clearTimeout(t)}}"
-    "async function read(id,url){let e=document.getElementById(id);if(!e)return;"
-    "try{let r=await timedFetch(url,4000);if(!r.ok)throw Error(r.status);"
-    "e.textContent=JSON.stringify(await r.json(),null,2)}catch(e1){e.textContent='Unavailable: '+e1}}"
-    "async function tick(){await Promise.all([read('p','/api/status'),read('m','/api/motion'),read('h','/api/health')]);setTimeout(tick,1000)}tick();"
-    "document.getElementById('refresh').onclick=async()=>{let l=document.getElementById('logs');l.textContent='Loading';"
+    "<h2>Health</h2><pre id=h>Waiting</pre>"
+    "<h2>Closed Logs</h2><button id=refresh>Refresh closed logs</button><div id=logs></div>"
+    "<script>"
+    "let prevH=null;"
+    "async function timedFetch(url,ms,opt){let c=new AbortController(),t=setTimeout(()=>c.abort(),ms);"
+    "try{return await fetch(url,Object.assign({cache:'no-store',signal:c.signal},opt||{}))}finally{clearTimeout(t)}}"
+    "function badge(txt,cls){let s=document.createElement('span');s.className='b '+(cls||'');s.textContent=txt;return s}"
+    "function renderHealth(j){let el=document.getElementById('sum');el.textContent='';let sd=j.sd||{};"
+    "let f=sd.motion_file||sd.power_file||'';"
+    "if(!sd.enabled)el.append(badge('SD: Kapali','warn'));"
+    "else if(sd.paused)el.append(badge('DURDURULDU (SD Guvenli)','warn'));"
+    "else if(sd.ready)el.append(badge('KAYITTA: '+(f||'-'),'ok'));"
+    "else el.append(badge('SD HAZIR DEGIL ('+sd.last_error+')','err'));"
+    "let hz='-';if(prevH&&j.uptime_ms>prevH.uptime_ms&&sd.written>=prevH.sd.written){"
+    "hz=(((sd.written-prevH.sd.written)*1000)/(j.uptime_ms-prevH.uptime_ms)).toFixed(1)+' Hz'}prevH=j;"
+    "el.append(badge('Hiz: '+hz,'ok'));"
+    "if(sd.total_mb>0)el.append(badge('SD Bos: '+sd.free_mb+'/'+sd.total_mb+' MB',sd.free_mb<256?'warn':'ok'));"
+    "let bad=(sd.drops||0)+(sd.write_errors||0)+(sd.failed_records||0);"
+    "el.append(badge('Drops: '+sd.drops+' Err: '+sd.write_errors,bad?'err':'ok'));"
+    "el.append(badge('MQTT: '+(j.mqtt&&j.mqtt.connected?'Bagli':'Bekliyor'),j.mqtt&&j.mqtt.connected?'ok':''));}"
+    "function renderSens(j){let el=document.getElementById('sens');if(!el)return;el.textContent='';"
+    "let g=[['MPU Acc','mpu6050_accel'],['MPU Gyro','mpu6050_gyro'],['LSM Acc','lsm303dlhc_accel'],['LSM Mag','lsm303dlhc_mag'],['ADXL','adxl345_accel']];"
+    "for(let [lbl,k] of g){if(!(k in j))continue;el.append(badge(lbl+': '+(j[k].valid?'OK':'FAIL'),j[k].valid?'ok':'err'))}}"
+    "async function read(id,url,fn){let e=document.getElementById(id);if(!e)return;"
+    "try{let r=await timedFetch(url,4000);if(!r.ok)throw Error(r.status);let j=await r.json();"
+    "e.textContent=JSON.stringify(j,null,2);if(fn)fn(j)}catch(e1){e.textContent='Unavailable: '+e1}}"
+    "async function loadLogs(){let l=document.getElementById('logs');l.textContent='Loading';"
     "try{let r=await timedFetch('/api/logs',10000);if(!r.ok)throw Error(r.status);let a=await r.json();l.textContent='';"
-    "for(let f of a){let e=document.createElement('a');e.textContent=f.name+' ('+f.size+' bytes)';e.href='/logs/'+encodeURIComponent(f.name);l.append(e)}}catch(e){l.textContent='Unavailable: '+e}};"
+    "if(!a.length)l.textContent='No closed logs yet.';"
+    "for(let f of a){let e=document.createElement('a');e.textContent=f.name+' ('+f.size+' bytes)';e.href='/logs/'+encodeURIComponent(f.name);l.append(e)}}catch(e){l.textContent='Unavailable: '+e}}"
+    "async function recCmd(act,msg){if(!confirm(msg))return;let m=document.getElementById('cmsg');"
+    "let btns=['btn-rot','btn-stop','btn-start'].map(id=>document.getElementById(id));"
+    "btns.forEach(b=>{if(b)b.disabled=true});m.style.display='inline-block';m.className='b warn';m.textContent='Isleniyor...';"
+    "try{let r=await timedFetch('/api/recording/'+act,8000,{method:'POST'});let j=await r.json();"
+    "m.className='b '+(r.ok?'ok':'err');let f=j.motion_file||j.power_file||'';"
+    "m.textContent=(r.ok?'OK: ':'HATA ('+r.status+'): ')+j.state+(f?' -> '+f:'')+(j.error?' [err='+j.error+']':'');"
+    "await read('h','/api/health',renderHealth);await loadLogs();}catch(e){m.className='b err';m.textContent='Hata: '+e}"
+    "finally{btns.forEach(b=>{if(b)b.disabled=false})}}"
+    "let br=document.getElementById('btn-rot');if(br)br.onclick=()=>recCmd('rotate','Aktif CSV kapatilip yeni oturum acilsin mi?');"
+    "let bs=document.getElementById('btn-stop');if(bs)bs.onclick=()=>recCmd('stop','Kayit durdurulup SD kart guvenle kapatilsin mi?');"
+    "let bt=document.getElementById('btn-start');if(bt)bt.onclick=()=>recCmd('start','Yeni kayit oturumu baslatilsin mi?');"
+    "document.getElementById('refresh').onclick=loadLogs;"
+    "async function tick(){await Promise.all([read('p','/api/status'),read('m','/api/motion',renderSens),read('h','/api/health',renderHealth)]);setTimeout(tick,1000)}tick();"
     "</script></body></html>";
 
 static bool terminal(enum http_transaction_status status)
@@ -132,7 +184,7 @@ static int health_cb(struct http_client_ctx *client, enum http_transaction_statu
                      const struct http_request_ctx *req, struct http_response_ctx *res, void *data)
 {
     ARG_UNUSED(client); ARG_UNUSED(req); ARG_UNUSED(data);
-    static char body[768];
+    static char body[896];
     if (terminal(status)) return 0;
     struct storage_sink_status sd = {0}; struct mqtt_sink_status mqtt = {0};
 #if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
@@ -141,8 +193,17 @@ static int health_cb(struct http_client_ctx *client, enum http_transaction_statu
 #if IS_ENABLED(CONFIG_POWER_LOGGER_MQTT)
     (void)mqtt_sink_get_status(&mqtt);
 #endif
-    int n = snprintk(body,sizeof(body),"{\"uptime_ms\":%lld,\"sd\":{\"enabled\":%d,\"ready\":%d,\"written\":%lu,\"synced\":%lu,\"drops\":%lu,\"offline\":%lu,\"high_water\":%lu,\"write_errors\":%lu,\"close_errors\":%lu,\"failed_records\":%lu,\"uncommitted\":%lu,\"queue_used\":%lu,\"paused\":%d,\"last_error\":%d},\"mqtt\":{\"enabled\":%d,\"connected\":%d,\"published\":%lu,\"drops\":%lu,\"last_error\":%d},\"watchdog_faults\":%lu,\"remote_update\":false}",
+    int n = snprintk(body,sizeof(body),
+        "{\"uptime_ms\":%lld,\"sd\":{\"enabled\":%d,\"ready\":%d,\"state\":\"%s\","
+        "\"motion_file\":\"%s\",\"power_file\":\"%s\",\"free_mb\":%lu,\"total_mb\":%lu,"
+        "\"written\":%lu,\"synced\":%lu,\"drops\":%lu,\"offline\":%lu,\"high_water\":%lu,"
+        "\"write_errors\":%lu,\"close_errors\":%lu,\"failed_records\":%lu,\"uncommitted\":%lu,"
+        "\"queue_used\":%lu,\"paused\":%d,\"last_error\":%d},\"mqtt\":{\"enabled\":%d,\"connected\":%d,"
+        "\"published\":%lu,\"drops\":%lu,\"last_error\":%d},\"watchdog_faults\":%lu,\"remote_update\":false}",
         (long long)k_uptime_get(),IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV),sd.ready,
+        storage_recording_state_str(sd.state),sd.motion_file,sd.power_file,
+        (unsigned long)(sd.free_bytes / (1024ULL * 1024ULL)),
+        (unsigned long)(sd.total_bytes / (1024ULL * 1024ULL)),
         (unsigned long)sd.samples_written,(unsigned long)sd.samples_synced,(unsigned long)sd.queue_drops,
         (unsigned long)sd.not_recording,(unsigned long)sd.queue_high_water,(unsigned long)sd.write_errors,
         (unsigned long)sd.close_errors,(unsigned long)sd.failed_records,(unsigned long)sd.uncommitted,(unsigned long)sd.queue_used,sd.paused,sd.last_error,IS_ENABLED(CONFIG_POWER_LOGGER_MQTT),mqtt.connected,
@@ -150,6 +211,30 @@ static int health_cb(struct http_client_ctx *client, enum http_transaction_statu
     if (n < 0 || (size_t)n >= sizeof(body)) return -ENOMEM;
     reply(res, 200, body, (size_t)n); return 0;
 }
+#if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
+static int recording_cb(struct http_client_ctx *client, enum http_transaction_status status,
+                        const struct http_request_ctx *req, struct http_response_ctx *res, void *data)
+{
+    ARG_UNUSED(client); ARG_UNUSED(req);
+    static char body[256];
+    const char *action = (const char *)data;
+    if (status != HTTP_SERVER_REQUEST_DATA_FINAL) return 0;
+    int ret = -EINVAL;
+    if (!strcmp(action, "start")) ret = storage_sink_resume();
+    else if (!strcmp(action, "stop")) ret = storage_sink_pause();
+    else if (!strcmp(action, "rotate")) ret = storage_sink_rotate();
+    struct storage_sink_status sd = {0};
+    (void)storage_sink_get_status(&sd);
+    int code = ret == 0 ? 200 : (ret == -EBUSY || ret == -EAGAIN) ? 409 : (ret == -ENODEV || ret == -ENOTSUP) ? 503 : 500;
+    int n = snprintk(body, sizeof(body),
+        "{\"ok\":%s,\"action\":\"%s\",\"error\":%d,\"state\":\"%s\",\"motion_file\":\"%s\",\"power_file\":\"%s\"}\n",
+        ret == 0 ? "true" : "false", action, ret,
+        storage_recording_state_str(sd.state), sd.motion_file, sd.power_file);
+    if (n < 0 || (size_t)n >= sizeof(body)) return -ENOMEM;
+    reply(res, code, body, (size_t)n);
+    return 0;
+}
+#endif
 #if HAS_STORAGE
 /* Native HTTP serializes access to each dynamic resource via its holder.
  * Release the filesystem object on COMPLETE and ABORTED, never during send. */
@@ -272,6 +357,23 @@ DYNAMIC_RESOURCE(log_list,GET_ONLY,"application/json",list_cb);
 HTTP_RESOURCE_DEFINE(log_list_api,gdl_http,"/api/logs",&log_list);
 DYNAMIC_RESOURCE(log_download,GET_ONLY,"text/csv",download_cb);
 HTTP_RESOURCE_DEFINE(log_download_api,gdl_http,"/logs/*",&log_download);
+#endif
+#if IS_ENABLED(CONFIG_POWER_LOGGER_SD_CSV)
+static struct http_resource_detail_dynamic rec_start = {
+    .common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC, .bitmask_of_supported_http_methods = POST_ONLY, .content_type = "application/json"},
+    .cb = recording_cb, .user_data = (void *)"start"
+};
+static struct http_resource_detail_dynamic rec_stop = {
+    .common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC, .bitmask_of_supported_http_methods = POST_ONLY, .content_type = "application/json"},
+    .cb = recording_cb, .user_data = (void *)"stop"
+};
+static struct http_resource_detail_dynamic rec_rotate = {
+    .common = {.type = HTTP_RESOURCE_TYPE_DYNAMIC, .bitmask_of_supported_http_methods = POST_ONLY, .content_type = "application/json"},
+    .cb = recording_cb, .user_data = (void *)"rotate"
+};
+HTTP_RESOURCE_DEFINE(recording_start_api,gdl_http,"/api/recording/start",&rec_start);
+HTTP_RESOURCE_DEFINE(recording_stop_api,gdl_http,"/api/recording/stop",&rec_stop);
+HTTP_RESOURCE_DEFINE(recording_rotate_api,gdl_http,"/api/recording/rotate",&rec_rotate);
 #endif
 int web_status_init(void)
 {

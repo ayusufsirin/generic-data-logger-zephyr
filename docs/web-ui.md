@@ -51,12 +51,15 @@ download, active-file protection, and acquisition counters under load.
 
 | Method | Resource | Behavior |
 |---|---|---|
-| GET | `/`, `/index.html` | Embedded dashboard |
+| GET | `/`, `/index.html` | Embedded dashboard (single-glance status bar, sensor badges, recording controls) |
 | GET | `/api/status`, `/status.json` | Latest power measurement, if enabled |
 | GET | `/api/motion` | Latest motion measurement, if enabled |
-| GET | `/api/health` | SD/MQTT counters and watchdog diagnostic flags |
+| GET | `/api/health` | SD state/active filenames/free space, SD/MQTT counters, watchdog flags |
 | GET | `/api/logs` | Closed root CSV files only, if SD available |
 | GET | `/logs/<filename>` | Closed log, exact length streamed, no active writers |
+| POST | `/api/recording/rotate` | Drain, sync, close current CSV and immediately open next session (keeps SD mounted) |
+| POST | `/api/recording/stop` | Drain, sync, close and unmount SD safely (409 if download open or busy) |
+| POST | `/api/recording/start` | Mount SD and open next CSV session after stop (409 if already running) |
 
 SD unavailable: log operations return an error, live telemetry remains available.
 An active filename returns conflict, not a second handle. URLs are restricted to
@@ -67,15 +70,20 @@ limit and a single server thread; these limits do not guarantee concurrent long
 transfers. HTTP is experimental in this Zephyr version and needs target testing.
 
 Legacy POST `/upload`, POST `/firmware`, POST `/api/calibrate` and DELETE log
-routes are **not available**. The default AP is open, and read-only telemetry
-and closed logs are visible to connected clients. Do not expose the device to an
-untrusted network. Browser firmware updates must remain unavailable until signed
-images, flash slots, MCUboot rollback and recovery are independently qualified.
+routes remain **unavailable**. By user decision (local boat AP), recording
+`start`/`stop`/`rotate` endpoints are enabled on the local AP with browser
+confirmation; destructive file deletion and browser firmware updates remain
+disabled. Do not expose the device to an untrusted network. IPv6 is explicitly
+disabled (`CONFIG_NET_IPV6=n`) on IPv4-only AP profiles to avoid unused stack
+overhead and reclaim SRAM.
 The prior SD dashboard asset remains in Git for host-side use; it is not served
 by this firmware.
 
-With `configs/maintenance.conf` enabled, use the physical UART console:
-`gdl status`, `gdl stop` (drain, sync, close, unmount; wait for successful ACK),
-`gdl start` (request a new recording), `gdl calibrate` (power only, zero current).
-To download the most recent closed log, stop and start a new session, wait for
-SD ready, then refresh the log list. Stop again before physical card removal.
+With `configs/maintenance.conf` enabled, the UART console exposes the exact
+same underlying `storage_sink` control API:
+`gdl status`, `gdl rotate` (close current CSV and open next file),
+`gdl stop` (drain, sync, close, unmount; wait for successful ACK),
+`gdl start` (start a new recording), `gdl calibrate` (power only, zero current).
+To download the most recent session without cycling power, use **Yeni Oturum
+(Rotate)** in the dashboard (or `gdl rotate` on UART); stop (`gdl stop` or
+**Kaydı Durdur**) and wait for ACK before physical card removal.
