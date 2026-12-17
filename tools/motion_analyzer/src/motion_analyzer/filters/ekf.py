@@ -135,6 +135,11 @@ class EkfConfig:
     mag_yaw_noise_rad: float = 0.25  # Tilt-compensated yaw update sigma when use_mag=True
     max_dt_s: float = 0.25  # Clamp dt across pauses/gaps
     alpha_lpf_tau_s: float = 0.06  # Low-pass time constant for angular acceleration derivative
+    enable_position: bool = True  # Zero-mean leaky double-integration for heave/sway/surge path
+    pos_accel_hpf_tau_s: float = 1.5  # Removes slow residual gravity/accel bias (~0.11 Hz cutoff)
+    pos_vel_leak_tau_s: float = 1.4  # Leaky velocity decay prevents unbounded drift
+    pos_leak_tau_s: float = 1.6  # Soft return-to-origin when stationary
+    pos_max_m: float = 2.5  # Soft safety clamp for visualization sanity
 
 
 class ErrorStateQuaternionEKF(OrientationFilter):
@@ -157,6 +162,9 @@ class ErrorStateQuaternionEKF(OrientationFilter):
         self._last_omega = np.zeros(3, dtype=np.float64)
         self._alpha = np.zeros(3, dtype=np.float64)
         self._mag_ref_yaw: Optional[float] = None
+        self._lin_bias_w = np.zeros(3, dtype=np.float64)
+        self._vel_w = np.zeros(3, dtype=np.float64)
+        self._pos_w = np.zeros(3, dtype=np.float64)
 
     def _select_accel(self, sample: MotionSample) -> SensorReading:
         if self._cfg.accel_source == "lsm303":
@@ -271,6 +279,7 @@ class ErrorStateQuaternionEKF(OrientationFilter):
         mag = np.array(mag_reading.xyz, dtype=np.float64) if (mag_reading.valid and mag_reading.xyz) else None
 
         t_s = sample.time_s
+        dt = 0.0
         if not self._initialized:
             if acc is None:
                 return None
@@ -312,6 +321,26 @@ class ErrorStateQuaternionEKF(OrientationFilter):
             lin_b = np.zeros(3, dtype=np.float64)
             lin_w = np.zeros(3, dtype=np.float64)
 
+        if self._cfg.enable_position and self._initialized:
+            dt_pos = 0.02 if dt <= 0.0 else dt
+            # High-pass filter residual linear acceleration bias
+            a_alpha = dt_pos / (self._cfg.pos_accel_hpf_tau_s + dt_pos)
+            self._lin_bias_w = (1.0 - a_alpha) * self._lin_bias_w + a_alpha * lin_w
+            a_ac = lin_w - self._lin_bias_w
+
+            # Faster zero-return when platform is nearly stationary (soft ZUPT)
+            stationary = (float(np.linalg.norm(omega)) < 0.06) and (float(np.linalg.norm(a_ac)) < 0.18)
+            scale = 0.45 if stationary else 1.0
+            v_decay = math.exp(-dt_pos / max(0.1, self._cfg.pos_vel_leak_tau_s * scale))
+            p_decay = math.exp(-dt_pos / max(0.1, self._cfg.pos_leak_tau_s * scale))
+
+            self._vel_w = v_decay * self._vel_w + a_ac * dt_pos
+            self._pos_w = p_decay * self._pos_w + self._vel_w * dt_pos
+
+            p_norm = float(np.linalg.norm(self._pos_w))
+            if p_norm > self._cfg.pos_max_m:
+                self._pos_w *= self._cfg.pos_max_m / p_norm
+
         roll_deg, pitch_deg, yaw_deg = quat_to_euler_deg(self._q)
         return OrientationEstimate(
             time_s=t_s,
@@ -326,4 +355,6 @@ class ErrorStateQuaternionEKF(OrientationFilter):
             linear_accel_world_m_s2=(float(lin_w[0]), float(lin_w[1]), float(lin_w[2])),
             gravity_body_m_s2=(float(g_b[0]), float(g_b[1]), float(g_b[2])),
             alpha_rad_s2=(float(self._alpha[0]), float(self._alpha[1]), float(self._alpha[2])),
+            velocity_world_m_s=(float(self._vel_w[0]), float(self._vel_w[1]), float(self._vel_w[2])),
+            position_world_m=(float(self._pos_w[0]), float(self._pos_w[1]), float(self._pos_w[2])),
         )

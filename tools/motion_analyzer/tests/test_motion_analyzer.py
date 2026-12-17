@@ -182,3 +182,45 @@ def test_rerun_viewer_exports_rrd_file(tmp_path: pathlib.Path) -> None:
     viewer.log_summary_report(metrics, source_name="unit-test")
     assert rrd_path.exists()
     assert rrd_path.stat().st_size > 0
+
+
+def test_eskf_oscillation_position_tracking_and_zero_drift() -> None:
+    """Verify high-pass leaky double-integration tracks heave amplitude and returns to 0 with bias."""
+    fs = 50.0
+    dt = 1.0 / fs
+    ekf = ErrorStateQuaternionEKF(EkfConfig(enable_position=True))
+
+    amp_m = 0.15
+    freq_hz = 0.8
+    omega = 2.0 * math.pi * freq_hz
+    accel_bias_z = 0.05  # Constant accelerometer bias that would ruin raw double-integration
+
+    z_osc = []
+    z_tail = []
+    for k in range(int(18.0 * fs)):
+        t = k * dt
+        if 2.0 <= t < 10.0:
+            # Physically continuous start from rest: a(tau) = -A*w^2*cos(w*tau) -> v(tau) = -A*w*sin(w*tau) (zero DC step)
+            az_dyn = -amp_m * (omega ** 2) * math.cos(omega * (t - 2.0))
+        else:
+            az_dyn = 0.0
+        s = MotionSample(
+            time_ms=int(round(t * 1000.0)),
+            sequence=k,
+            enabled_mask=3,
+            valid_mask=3,
+            mpu_accel=SensorReading(True, int(round(t * 1000.0)), (0.0, 0.0, GRAVITY_M_S2 + az_dyn + accel_bias_z)),
+            mpu_gyro=SensorReading(True, int(round(t * 1000.0)), (0.0, 0.0, 0.0)),
+        )
+        est = ekf.update(s)
+        assert est is not None
+        if 5.0 <= t < 10.0:
+            z_osc.append(est.position_world_m[2])
+        if t >= 16.0:
+            z_tail.append(abs(est.position_world_m[2]))
+
+    # Steady-state oscillation half-peak-to-peak amplitude should match amp_m within 15%
+    est_amp = 0.5 * (max(z_osc) - min(z_osc))
+    assert est_amp == pytest.approx(amp_m, rel=0.15)
+    # After stopping, position must smoothly return near 0 despite constant accel bias (no drift!)
+    assert max(z_tail) < 0.02

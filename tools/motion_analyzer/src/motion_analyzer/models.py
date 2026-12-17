@@ -120,6 +120,9 @@ class OrientationEstimate:
     gravity_body_m_s2: Vec3
     # Angular acceleration estimate in body frame (rad/s^2)
     alpha_rad_s2: Vec3
+    # High-pass / zero-mean oscillation velocity & displacement in world frame
+    velocity_world_m_s: Vec3 = (0.0, 0.0, 0.0)
+    position_world_m: Vec3 = (0.0, 0.0, 0.0)
 
 
 @dataclass(frozen=True, slots=True)

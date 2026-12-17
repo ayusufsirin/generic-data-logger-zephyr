@@ -36,7 +36,7 @@ class RerunMotionViewer:
         grpc_port: int = 9876,
         public_host: str = "localhost",
         save_rrd: Optional[str] = None,
-        trail_length: int = 40,
+        trail_length: int = 60,
         trail_stride: int = 5,
         server_memory_limit: str = "256MiB",
         log_raw_sensors: bool = True,
@@ -51,7 +51,7 @@ class RerunMotionViewer:
         self._trail_stride = max(1, trail_stride)
         self._server_memory_limit = server_memory_limit
         self._log_raw_sensors = log_raw_sensors
-        self._trail: Deque[list[float]] = deque(maxlen=trail_length)
+        self._pos_path: Deque[list[float]] = deque(maxlen=trail_length)
         self._t0_s: Optional[float] = None
         self._sample_idx: int = 0
         self._server_uri: Optional[str] = None
@@ -71,9 +71,10 @@ class RerunMotionViewer:
 
             return rrb.Blueprint(
                 rrb.Horizontal(
-                    rrb.Spatial3DView(origin="world", name="3D Oscillation & Hull"),
+                    rrb.Spatial3DView(origin="world", name="3D Oscillation, Hull & Path"),
                     rrb.Vertical(
                         rrb.TimeSeriesView(origin="orientation", name="Roll / Pitch / Yaw (deg)"),
+                        rrb.TimeSeriesView(origin="position_oscillation", name="3D Displacement Surge/Sway/Heave (m)"),
                         rrb.TimeSeriesView(origin="angular_rate", name="Angular Rate omega (rad/s)"),
                         rrb.Horizontal(
                             rrb.TimeSeriesView(origin="damping", name="Live Damping Metrics"),
@@ -174,9 +175,15 @@ class RerunMotionViewer:
             rr.Points3D.from_fields(colors=[[243, 156, 18]], radii=[0.018]),
             static=True,
         )
+        rr.log(
+            "world/position_path",
+            rr.LineStrips3D.from_fields(colors=[[0, 220, 255]], radii=[0.008]),
+            static=True,
+        )
         # Static styling for grouped time series (avoids repeating metadata on every frame)
         rgb = [[235, 64, 52], [46, 204, 113], [52, 152, 219]]
         self._log_series_style("orientation/angles_deg", ["Roll (deg)", "Pitch (deg)", "Yaw (deg)"], rgb)
+        self._log_series_style("position_oscillation/xyz_m", ["Surge X (m)", "Sway Y (m)", "Heave Z (m)"], rgb)
         self._log_series_style("angular_rate/omega_rad_s", ["wx Roll (rad/s)", "wy Pitch (rad/s)", "wz Yaw (rad/s)"], rgb)
         self._log_series_style("angular_accel/alpha_rad_s2", ["alpha_x Roll", "alpha_y Pitch"], rgb[:2])
         self._log_series_style("linear_accel_world/m_s2", ["ax", "ay", "az"], rgb)
@@ -211,8 +218,9 @@ class RerunMotionViewer:
             rr.TimeColumn("sequence", sequence=seqs),
         ]
 
-        # 3D hull orientation transforms (xyzw)
+        # 3D hull orientation + oscillation position transforms (xyzw + xyz)
         quats_xyzw = np.empty((n, 4), dtype=np.float32)
+        positions = np.empty((n, 3), dtype=np.float32)
         angles = np.empty((n, 3), dtype=np.float32)
         omegas = np.empty((n, 3), dtype=np.float32)
         alphas = np.empty((n, 2), dtype=np.float32)
@@ -221,6 +229,7 @@ class RerunMotionViewer:
         for i, e in enumerate(estimates):
             w, x, y, z = e.quat_wxyz
             quats_xyzw[i] = (x, y, z, w)
+            positions[i] = e.position_world_m
             angles[i] = (e.roll_deg, e.pitch_deg, e.yaw_deg)
             omegas[i] = e.omega_rad_s
             alphas[i] = (e.alpha_rad_s2[0], e.alpha_rad_s2[1])
@@ -229,12 +238,17 @@ class RerunMotionViewer:
         rr.send_columns(
             "world/hull",
             indexes=indexes,
-            columns=rr.Transform3D.columns(quaternion=quats_xyzw),
+            columns=rr.Transform3D.columns(translation=positions, quaternion=quats_xyzw),
         )
         rr.send_columns(
             "orientation/angles_deg",
             indexes=indexes,
             columns=rr.Scalars.columns(scalars=angles),
+        )
+        rr.send_columns(
+            "position_oscillation/xyz_m",
+            indexes=indexes,
+            columns=rr.Scalars.columns(scalars=positions),
         )
         rr.send_columns(
             "angular_rate/omega_rad_s",
@@ -252,23 +266,32 @@ class RerunMotionViewer:
             columns=rr.Scalars.columns(scalars=lin_w),
         )
 
-        # Downsampled columnar 3D mast tip trajectory & dynamic linear acceleration vector (zero per-frame rr.log)
+        # Downsampled columnar 3D position path, mast tip & dynamic accel vector (zero per-frame rr.log)
         trail_idx = []
         tip_list = []
+        pos_origins = []
         vec_list = []
+        path_idx = []
+        path_strips = []
         for i, e in enumerate(estimates):
             self._sample_idx += 1
             if self._sample_idx % self._trail_stride != 0:
                 continue
+            pos_vec = np.array(e.position_world_m, dtype=np.float64)
             R = quat_to_rotmat(np.array(e.quat_wxyz, dtype=np.float64))
-            tip = (R @ np.array([0.0, 0.0, 0.47], dtype=np.float64)).tolist()
+            tip = (pos_vec + R @ np.array([0.0, 0.0, 0.47], dtype=np.float64)).tolist()
             trail_idx.append(i)
             tip_list.append(tip)
+            pos_origins.append(e.position_world_m)
             vec_list.append([
                 e.linear_accel_world_m_s2[0] * 0.12,
                 e.linear_accel_world_m_s2[1] * 0.12,
                 e.linear_accel_world_m_s2[2] * 0.12,
             ])
+            self._pos_path.append([float(pos_vec[0]), float(pos_vec[1]), float(pos_vec[2])])
+            if len(self._pos_path) >= 2:
+                path_idx.append(i)
+                path_strips.append(list(self._pos_path))
 
         if trail_idx:
             sub_idx = [
@@ -286,8 +309,19 @@ class RerunMotionViewer:
                 "world/vectors/linear_accel",
                 indexes=sub_idx,
                 columns=rr.Arrows3D.columns(
+                    origins=np.asarray(pos_origins, dtype=np.float32),
                     vectors=np.asarray(vec_list, dtype=np.float32),
                 ),
+            )
+        if path_idx:
+            p_idx = [
+                rr.TimeColumn("time_s", duration=rel_times[path_idx]),
+                rr.TimeColumn("sequence", sequence=seqs[path_idx]),
+            ]
+            rr.send_columns(
+                "world/position_path",
+                indexes=p_idx,
+                columns=rr.LineStrips3D.columns(strips=path_strips),
             )
 
         if self._log_raw_sensors and len(samples) == n:

@@ -31,6 +31,7 @@ def _build_parser() -> argparse.ArgumentParser:
     def add_common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--accel", choices=("mpu6050", "lsm303", "adxl345"), default="mpu6050", help="Primary accelerometer source for EKF")
         p.add_argument("--use-mag", action="store_true", help="Enable optional LSM303 magnetometer yaw correction (default: 6-DoF)")
+        p.add_argument("--no-position", action="store_true", help="Disable 3D heave/sway/surge oscillation displacement path (rotate in place)")
         p.add_argument("--no-viewer", action="store_true", help="Headless mode: print/export damping report only without starting Rerun")
         p.add_argument("--web-port", type=int, default=9090, help="Rerun Web Viewer HTTP port")
         p.add_argument("--grpc-port", type=int, default=9876, help="Rerun gRPC data server port")
@@ -178,7 +179,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    ekf_cfg = EkfConfig(accel_source=args.accel, use_mag=args.use_mag)
+    ekf_cfg = EkfConfig(accel_source=args.accel, use_mag=args.use_mag, enable_position=not args.no_position)
 
     if args.mode == "csv":
         reader: MotionReader = CsvMotionReader(
