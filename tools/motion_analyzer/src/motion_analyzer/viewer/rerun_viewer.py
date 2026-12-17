@@ -1,9 +1,15 @@
-"""Rerun 3D + 2D time-series & damping visualization sink."""
+"""Memory-efficient Rerun 3D + 2D time-series & damping visualization sink.
+
+Uses grouped multi-channel Scalars, static SeriesLines styling, columnar
+rr.send_columns() batching, and downsampled 3D mast trail logging so the
+32-bit WebAssembly Rerun Web Viewer stays far below its ~2.3 GiB memory cap
+for both large CSV replays and long-running live MQTT streams.
+"""
 
 from __future__ import annotations
 
 from collections import deque
-from typing import Deque, Dict, Optional
+from typing import Deque, Dict, Optional, Sequence
 
 import numpy as np
 
@@ -19,11 +25,7 @@ def _import_rerun():
 
 
 class RerunMotionViewer:
-    """Streams 3D hull/platform orientation, vectors, raw sensors, and damping metrics to Rerun.
-
-    Works identically for offline CSV replay and live MQTT streaming — Rerun's
-    built-in timeline supports full forward/backward scrubbing in both modes.
-    """
+    """Streams 3D hull/platform orientation, vectors, raw sensors, and damping metrics to Rerun."""
 
     def __init__(
         self,
@@ -34,7 +36,10 @@ class RerunMotionViewer:
         grpc_port: int = 9876,
         public_host: str = "localhost",
         save_rrd: Optional[str] = None,
-        trail_length: int = 150,
+        trail_length: int = 40,
+        trail_stride: int = 5,
+        server_memory_limit: str = "256MiB",
+        log_raw_sensors: bool = True,
     ) -> None:
         self._rr = _import_rerun()
         self._app_id = app_id
@@ -43,18 +48,24 @@ class RerunMotionViewer:
         self._grpc_port = grpc_port
         self._public_host = public_host
         self._save_rrd = save_rrd
+        self._trail_stride = max(1, trail_stride)
+        self._server_memory_limit = server_memory_limit
+        self._log_raw_sensors = log_raw_sensors
         self._trail: Deque[list[float]] = deque(maxlen=trail_length)
         self._t0_s: Optional[float] = None
+        self._sample_idx: int = 0
         self._server_uri: Optional[str] = None
 
     @property
     def web_url(self) -> Optional[str]:
         if not self._serve_web:
             return None
-        return f"http://{self._public_host}:{self._web_port}/?url=rerun%2Bhttp%3A%2F%2F{self._public_host}%3A{self._grpc_port}%2Fproxy"
+        return (
+            f"http://{self._public_host}:{self._web_port}/"
+            f"?url=rerun%2Bhttp%3A%2F%2F{self._public_host}%3A{self._grpc_port}%2Fproxy"
+        )
 
     def _build_default_blueprint(self):
-        rr = self._rr
         try:
             import rerun.blueprint as rrb
 
@@ -80,15 +91,13 @@ class RerunMotionViewer:
         rr = self._rr
         rr.init(self._app_id, spawn=False)
 
-        if self._save_rrd:
-            rr.save(self._save_rrd)
-
         if self._serve_web:
             if hasattr(rr, "serve_grpc") and hasattr(rr, "serve_web_viewer"):
                 blueprint = self._build_default_blueprint()
                 grpc_kwargs = {
                     "bind_ip": "0.0.0.0",
                     "grpc_port": self._grpc_port,
+                    "server_memory_limit": self._server_memory_limit,
                     "cors_allow_origin": ["*"],
                 }
                 if blueprint is not None:
@@ -102,6 +111,8 @@ class RerunMotionViewer:
                 )
             elif hasattr(rr, "serve_web"):
                 rr.serve_web(open_browser=False, web_port=self._web_port, ws_port=self._grpc_port)
+        elif self._save_rrd:
+            rr.save(self._save_rrd)
 
         self._log_static_scene()
 
@@ -114,17 +125,14 @@ class RerunMotionViewer:
             rr.set_time_seconds("time_s", rel_s)
             rr.set_time_sequence("sequence", sequence)
 
-    def _log_scalar(self, path: str, value: float) -> None:
+    def _log_series_style(self, path: str, names: list[str], colors: list[list[int]]) -> None:
         rr = self._rr
-        if hasattr(rr, "Scalars"):
-            rr.log(path, rr.Scalars(float(value)))
-        else:
-            rr.log(path, rr.Scalar(float(value)))
+        if hasattr(rr, "SeriesLines"):
+            rr.log(path, rr.SeriesLines(names=names, colors=colors), static=True)
 
     def _log_static_scene(self) -> None:
         rr = self._rr
         rr.log("world", rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
-        # Fixed world coordinate axes (X=red, Y=green, Z=blue)
         rr.log(
             "world/axes",
             rr.Arrows3D(
@@ -135,7 +143,6 @@ class RerunMotionViewer:
             ),
             static=True,
         )
-        # Hull / IMU platform + vertical mast so roll & pitch oscillations are obvious in 3D
         rr.log(
             "world/hull/deck",
             rr.Boxes3D(
@@ -146,7 +153,6 @@ class RerunMotionViewer:
             ),
             static=True,
         )
-        # Body frame axes attached to the rotating hull
         rr.log(
             "world/hull/body_axes",
             rr.Arrows3D(
@@ -157,80 +163,163 @@ class RerunMotionViewer:
             ),
             static=True,
         )
-
-    def log_sample(self, sample: MotionSample, est: OrientationEstimate) -> None:
-        rr = self._rr
-        if self._t0_s is None:
-            self._t0_s = est.time_s
-        rel_s = max(0.0, est.time_s - self._t0_s)
-        self._set_time(rel_s, est.sequence)
-
-        # 3D orientation transform (Rerun Quaternion takes xyzw)
-        w, x, y, z = est.quat_wxyz
-        rr.log(
-            "world/hull",
-            rr.Transform3D(
-                translation=[0.0, 0.0, 0.0],
-                quaternion=rr.Quaternion(xyzw=[x, y, z, w]),
-            ),
-        )
-
-        # Mast tip trajectory in world coordinates to visualize oscillation decay / envelope
-        R = quat_to_rotmat(np.array(est.quat_wxyz, dtype=np.float64))
-        mast_tip = (R @ np.array([0.0, 0.0, 0.47], dtype=np.float64)).tolist()
-        self._trail.append(mast_tip)
-        if len(self._trail) >= 2:
-            rr.log(
-                "world/mast_trail",
-                rr.LineStrips3D([list(self._trail)], colors=[[243, 156, 18]]),
-            )
-
-        # Dynamic (gravity-removed) linear acceleration vector in world frame (scaled for visibility)
-        lin_w = est.linear_accel_world_m_s2
+        # Static styling for dynamic vectors & mast tip marker (logged once, never repeated per frame)
         rr.log(
             "world/vectors/linear_accel",
-            rr.Arrows3D(
-                origins=[[0.0, 0.0, 0.0]],
-                vectors=[[lin_w[0] * 0.12, lin_w[1] * 0.12, lin_w[2] * 0.12]],
-                colors=[[255, 140, 0]],
-                labels=["a_lin"],
-            ),
+            rr.Arrows3D.from_fields(colors=[[255, 140, 0]], labels=["a_lin"]),
+            static=True,
+        )
+        rr.log(
+            "world/mast_tip",
+            rr.Points3D.from_fields(colors=[[243, 156, 18]], radii=[0.018]),
+            static=True,
+        )
+        # Static styling for grouped time series (avoids repeating metadata on every frame)
+        rgb = [[235, 64, 52], [46, 204, 113], [52, 152, 219]]
+        self._log_series_style("orientation/angles_deg", ["Roll (deg)", "Pitch (deg)", "Yaw (deg)"], rgb)
+        self._log_series_style("angular_rate/omega_rad_s", ["wx Roll (rad/s)", "wy Pitch (rad/s)", "wz Yaw (rad/s)"], rgb)
+        self._log_series_style("angular_accel/alpha_rad_s2", ["alpha_x Roll", "alpha_y Pitch"], rgb[:2])
+        self._log_series_style("linear_accel_world/m_s2", ["ax", "ay", "az"], rgb)
+        self._log_series_style("damping/roll", ["RMS (deg)", "Peak-to-Peak (deg)", "omega_max (rad/s)", "f_n (Hz)", "zeta"], [
+            [52, 152, 219], [155, 89, 182], [230, 126, 34], [46, 204, 113], [231, 76, 60]
+        ])
+        self._log_series_style("damping/pitch", ["RMS (deg)", "Peak-to-Peak (deg)", "omega_max (rad/s)", "f_n (Hz)", "zeta"], [
+            [52, 152, 219], [155, 89, 182], [230, 126, 34], [46, 204, 113], [231, 76, 60]
+        ])
+        if self._log_raw_sensors:
+            self._log_series_style("sensors_raw/mpu_accel", ["mpu_ax", "mpu_ay", "mpu_az"], rgb)
+            self._log_series_style("sensors_raw/lsm_accel", ["lsm_ax", "lsm_ay", "lsm_az"], rgb)
+            self._log_series_style("sensors_raw/adxl_accel", ["adxl_ax", "adxl_ay", "adxl_az"], rgb)
+
+    def log_batch(
+        self,
+        samples: Sequence[MotionSample],
+        estimates: Sequence[OrientationEstimate],
+    ) -> None:
+        """Columnar batch logging via rr.send_columns() — drastically reduces Rerun RAM usage."""
+        if not estimates:
+            return
+        rr = self._rr
+        if self._t0_s is None:
+            self._t0_s = estimates[0].time_s
+
+        n = len(estimates)
+        rel_times = np.fromiter((max(0.0, e.time_s - self._t0_s) for e in estimates), dtype=np.float64, count=n)
+        seqs = np.fromiter((e.sequence for e in estimates), dtype=np.int64, count=n)
+        indexes = [
+            rr.TimeColumn("time_s", duration=rel_times),
+            rr.TimeColumn("sequence", sequence=seqs),
+        ]
+
+        # 3D hull orientation transforms (xyzw)
+        quats_xyzw = np.empty((n, 4), dtype=np.float32)
+        angles = np.empty((n, 3), dtype=np.float32)
+        omegas = np.empty((n, 3), dtype=np.float32)
+        alphas = np.empty((n, 2), dtype=np.float32)
+        lin_w = np.empty((n, 3), dtype=np.float32)
+
+        for i, e in enumerate(estimates):
+            w, x, y, z = e.quat_wxyz
+            quats_xyzw[i] = (x, y, z, w)
+            angles[i] = (e.roll_deg, e.pitch_deg, e.yaw_deg)
+            omegas[i] = e.omega_rad_s
+            alphas[i] = (e.alpha_rad_s2[0], e.alpha_rad_s2[1])
+            lin_w[i] = e.linear_accel_world_m_s2
+
+        rr.send_columns(
+            "world/hull",
+            indexes=indexes,
+            columns=rr.Transform3D.columns(quaternion=quats_xyzw),
+        )
+        rr.send_columns(
+            "orientation/angles_deg",
+            indexes=indexes,
+            columns=rr.Scalars.columns(scalars=angles),
+        )
+        rr.send_columns(
+            "angular_rate/omega_rad_s",
+            indexes=indexes,
+            columns=rr.Scalars.columns(scalars=omegas),
+        )
+        rr.send_columns(
+            "angular_accel/alpha_rad_s2",
+            indexes=indexes,
+            columns=rr.Scalars.columns(scalars=alphas),
+        )
+        rr.send_columns(
+            "linear_accel_world/m_s2",
+            indexes=indexes,
+            columns=rr.Scalars.columns(scalars=lin_w),
         )
 
-        # 2D orientation & kinematics time series
-        self._log_scalar("orientation/roll_deg", est.roll_deg)
-        self._log_scalar("orientation/pitch_deg", est.pitch_deg)
-        self._log_scalar("orientation/yaw_deg", est.yaw_deg)
+        # Downsampled columnar 3D mast tip trajectory & dynamic linear acceleration vector (zero per-frame rr.log)
+        trail_idx = []
+        tip_list = []
+        vec_list = []
+        for i, e in enumerate(estimates):
+            self._sample_idx += 1
+            if self._sample_idx % self._trail_stride != 0:
+                continue
+            R = quat_to_rotmat(np.array(e.quat_wxyz, dtype=np.float64))
+            tip = (R @ np.array([0.0, 0.0, 0.47], dtype=np.float64)).tolist()
+            trail_idx.append(i)
+            tip_list.append(tip)
+            vec_list.append([
+                e.linear_accel_world_m_s2[0] * 0.12,
+                e.linear_accel_world_m_s2[1] * 0.12,
+                e.linear_accel_world_m_s2[2] * 0.12,
+            ])
 
-        self._log_scalar("angular_rate/wx_roll_rad_s", est.omega_rad_s[0])
-        self._log_scalar("angular_rate/wy_pitch_rad_s", est.omega_rad_s[1])
-        self._log_scalar("angular_rate/wz_yaw_rad_s", est.omega_rad_s[2])
+        if trail_idx:
+            sub_idx = [
+                rr.TimeColumn("time_s", duration=rel_times[trail_idx]),
+                rr.TimeColumn("sequence", sequence=seqs[trail_idx]),
+            ]
+            rr.send_columns(
+                "world/mast_tip",
+                indexes=sub_idx,
+                columns=rr.Points3D.columns(
+                    positions=np.asarray(tip_list, dtype=np.float32),
+                ),
+            )
+            rr.send_columns(
+                "world/vectors/linear_accel",
+                indexes=sub_idx,
+                columns=rr.Arrows3D.columns(
+                    vectors=np.asarray(vec_list, dtype=np.float32),
+                ),
+            )
 
-        self._log_scalar("angular_accel/ax_roll_rad_s2", est.alpha_rad_s2[0])
-        self._log_scalar("angular_accel/ay_pitch_rad_s2", est.alpha_rad_s2[1])
+        if self._log_raw_sensors and len(samples) == n:
+            for attr, entity in (
+                ("mpu_accel", "sensors_raw/mpu_accel"),
+                ("lsm_accel", "sensors_raw/lsm_accel"),
+                ("adxl_accel", "sensors_raw/adxl_accel"),
+            ):
+                valid_i = []
+                vals = []
+                for i, s in enumerate(samples):
+                    grp = getattr(s, attr)
+                    if grp.valid and grp.xyz is not None:
+                        valid_i.append(i)
+                        vals.append(grp.xyz)
+                if valid_i:
+                    s_idx = [
+                        rr.TimeColumn("time_s", duration=rel_times[valid_i]),
+                        rr.TimeColumn("sequence", sequence=seqs[valid_i]),
+                    ]
+                    rr.send_columns(
+                        entity,
+                        indexes=s_idx,
+                        columns=rr.Scalars.columns(scalars=np.asarray(vals, dtype=np.float32)),
+                    )
 
-        self._log_scalar("linear_accel_world/ax_m_s2", lin_w[0])
-        self._log_scalar("linear_accel_world/ay_m_s2", lin_w[1])
-        self._log_scalar("linear_accel_world/az_m_s2", lin_w[2])
-
-        # Raw 3-accelerometer comparison
-        if sample.mpu_accel.valid and sample.mpu_accel.xyz:
-            ax, ay, az = sample.mpu_accel.xyz
-            self._log_scalar("sensors_raw/mpu_accel/x", ax)
-            self._log_scalar("sensors_raw/mpu_accel/y", ay)
-            self._log_scalar("sensors_raw/mpu_accel/z", az)
-        if sample.lsm_accel.valid and sample.lsm_accel.xyz:
-            ax, ay, az = sample.lsm_accel.xyz
-            self._log_scalar("sensors_raw/lsm_accel/x", ax)
-            self._log_scalar("sensors_raw/lsm_accel/y", ay)
-            self._log_scalar("sensors_raw/lsm_accel/z", az)
-        if sample.adxl_accel.valid and sample.adxl_accel.xyz:
-            ax, ay, az = sample.adxl_accel.xyz
-            self._log_scalar("sensors_raw/adxl_accel/x", ax)
-            self._log_scalar("sensors_raw/adxl_accel/y", ay)
-            self._log_scalar("sensors_raw/adxl_accel/z", az)
+    def log_sample(self, sample: MotionSample, est: OrientationEstimate) -> None:
+        """Convenience wrapper for single-sample callers / unit tests."""
+        self.log_batch([sample], [est])
 
     def log_damping_snapshot(self, time_s: float, sequence: int, metrics: Dict[str, AxisDampingMetrics]) -> None:
+        rr = self._rr
         if self._t0_s is None:
             self._t0_s = time_s
         self._set_time(max(0.0, time_s - self._t0_s), sequence)
@@ -238,13 +327,14 @@ class RerunMotionViewer:
             m = metrics.get(axis)
             if not m:
                 continue
-            self._log_scalar(f"damping/{axis}/rms_deg", m.rms_deg)
-            self._log_scalar(f"damping/{axis}/peak_to_peak_deg", m.peak_to_peak_deg)
-            self._log_scalar(f"damping/{axis}/omega_max_rad_s", m.max_angular_rate_rad_s)
-            if m.dominant_freq_hz is not None:
-                self._log_scalar(f"damping/{axis}/dominant_freq_hz", m.dominant_freq_hz)
-            if m.damping_ratio_zeta is not None:
-                self._log_scalar(f"damping/{axis}/zeta", m.damping_ratio_zeta)
+            vals = [
+                float(m.rms_deg),
+                float(m.peak_to_peak_deg),
+                float(m.max_angular_rate_rad_s),
+                float(m.dominant_freq_hz) if m.dominant_freq_hz is not None else float("nan"),
+                float(m.damping_ratio_zeta) if m.damping_ratio_zeta is not None else float("nan"),
+            ]
+            rr.log(f"damping/{axis}", rr.Scalars(vals))
 
     def log_summary_report(self, metrics: Dict[str, AxisDampingMetrics], source_name: str) -> None:
         rr = self._rr

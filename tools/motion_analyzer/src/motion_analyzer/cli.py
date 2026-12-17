@@ -99,6 +99,9 @@ def run_pipeline(
     signal.signal(signal.SIGTERM, _handle_sig)
 
     estimates: list[OrientationEstimate] = []
+    batch_samples = []
+    batch_estimates: list[OrientationEstimate] = []
+    batch_size = 10 if reader.is_live else 512
     sample_count = 0
     last_log = time.monotonic()
 
@@ -114,7 +117,12 @@ def run_pipeline(
                 continue
             estimates.append(est)
             if viewer is not None:
-                viewer.log_sample(sample, est)
+                batch_samples.append(sample)
+                batch_estimates.append(est)
+                if len(batch_estimates) >= batch_size:
+                    viewer.log_batch(batch_samples, batch_estimates)
+                    batch_samples.clear()
+                    batch_estimates.clear()
             snap = tracker.push(est)
             if snap is not None and viewer is not None:
                 viewer.log_damping_snapshot(est.time_s, est.sequence, snap)
@@ -125,6 +133,11 @@ def run_pipeline(
                     f"[LIVE] samples={sample_count} roll={est.roll_deg:+.2f} deg pitch={est.pitch_deg:+.2f} deg yaw={est.yaw_deg:+.2f} deg",
                     flush=True,
                 )
+
+    if viewer is not None and batch_estimates:
+        viewer.log_batch(batch_samples, batch_estimates)
+        batch_samples.clear()
+        batch_estimates.clear()
 
     if isinstance(reader, CsvMotionReader) and reader.skipped_rows:
         print(
