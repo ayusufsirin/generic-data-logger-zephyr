@@ -24,7 +24,7 @@ run() {
     sha256sum "$out/$name/zephyr/zephyr.elf" "$out/$name/zephyr/zephyr.bin" > "$out/$name.sha256"
     {
         printf '=== %s ===\n' "$name"
-        grep -E '^[[:space:]]*(FLASH|IRAM|DRAM|RTC_FAST|RTC_SLOW|IDT_LIST):' "$out/$name.log" || true
+        grep -E '^[[:space:]]*(FLASH|IRAM|DRAM|iram0_0_seg|dram0_0_seg|irom0_0_seg|drom0_0_seg|rtc_[a-z_]+_seg|RTC_FAST|RTC_SLOW|IDT_LIST):' "$out/$name.log" || true
     } >> "$out/memory-summary.txt"
     case "$name" in
         motion-*|combined-*)
