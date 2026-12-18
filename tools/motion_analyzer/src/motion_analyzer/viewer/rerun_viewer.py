@@ -52,7 +52,9 @@ class RerunMotionViewer:
         self._server_memory_limit = server_memory_limit
         self._log_raw_sensors = log_raw_sensors
         self._pos_path: Deque[list[float]] = deque(maxlen=trail_length)
-        self._t0_s: Optional[float] = None
+        self._last_device_time_s: Optional[float] = None
+        self._mono_time_s: float = 0.0
+        self._mono_seq: int = 0
         self._sample_idx: int = 0
         self._server_uri: Optional[str] = None
 
@@ -198,6 +200,19 @@ class RerunMotionViewer:
             self._log_series_style("sensors_raw/lsm_accel", ["lsm_ax", "lsm_ay", "lsm_az"], rgb)
             self._log_series_style("sensors_raw/adxl_accel", ["adxl_ax", "adxl_ay", "adxl_az"], rgb)
 
+    def _advance_monotonic_time(self, device_time_s: float) -> float:
+        """Map device uptime to a strictly monotonic viewer timeline across ESP32 reboots."""
+        if self._last_device_time_s is None:
+            self._last_device_time_s = device_time_s
+            return self._mono_time_s
+        dt = device_time_s - self._last_device_time_s
+        self._last_device_time_s = device_time_s
+        if dt <= 0.0 or dt > 5.0:
+            # Device rebooted (uptime reset to 0) or paused: continue smoothly forward
+            dt = 0.02
+        self._mono_time_s += dt
+        return self._mono_time_s
+
     def log_batch(
         self,
         samples: Sequence[MotionSample],
@@ -207,12 +222,14 @@ class RerunMotionViewer:
         if not estimates:
             return
         rr = self._rr
-        if self._t0_s is None:
-            self._t0_s = estimates[0].time_s
 
         n = len(estimates)
-        rel_times = np.fromiter((max(0.0, e.time_s - self._t0_s) for e in estimates), dtype=np.float64, count=n)
-        seqs = np.fromiter((e.sequence for e in estimates), dtype=np.int64, count=n)
+        rel_times = np.empty(n, dtype=np.float64)
+        seqs = np.empty(n, dtype=np.int64)
+        for i, e in enumerate(estimates):
+            rel_times[i] = self._advance_monotonic_time(e.time_s)
+            self._mono_seq += 1
+            seqs[i] = self._mono_seq
         indexes = [
             rr.TimeColumn("time_s", duration=rel_times),
             rr.TimeColumn("sequence", sequence=seqs),
@@ -354,9 +371,7 @@ class RerunMotionViewer:
 
     def log_damping_snapshot(self, time_s: float, sequence: int, metrics: Dict[str, AxisDampingMetrics]) -> None:
         rr = self._rr
-        if self._t0_s is None:
-            self._t0_s = time_s
-        self._set_time(max(0.0, time_s - self._t0_s), sequence)
+        self._set_time(self._mono_time_s, self._mono_seq)
         for axis in ("roll", "pitch"):
             m = metrics.get(axis)
             if not m:
