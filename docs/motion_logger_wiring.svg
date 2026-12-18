@@ -1,0 +1,340 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 940" width="1440" height="940" font-family="Inter, Segoe UI, Arial, sans-serif">
+  <defs>
+    <style>
+      .title { font-size: 24px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 13px; fill: #475569; }
+      .box-title { font-size: 15px; font-weight: 700; fill: #ffffff; }
+      .box-sub { font-size: 11px; fill: #e2e8f0; }
+      .pin { font-size: 12px; font-weight: 600; fill: #1e293b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .pin-note { font-size: 10.5px; fill: #64748b; }
+      .wire-lbl { font-size: 11px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .note-title { font-size: 13px; font-weight: 700; fill: #7f1d1d; }
+      .note-text { font-size: 12px; fill: #1e293b; }
+      .cap-text { font-size: 11px; font-weight: 600; fill: #334155; }
+    </style>
+    <filter id="shadow" x="-3%" y="-3%" width="106%" height="106%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.10"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1440" height="940" fill="#f8fafc"/>
+  <rect x="16" y="16" width="1408" height="908" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="40" y="54" class="title">Generic Data Logger (Motion) — ESP32-S2 LOLIN Mini Bağlantı Şematiği</text>
+  <text x="40" y="76" class="subtitle">Kaynak: app/boards/esp32s2_lolin_mini.overlay + app/overlays/esp32s2_motion_i2c.overlay + mpu6050 / lsm303dlhc / adxl345 overlays  |  Güç: 3.3V (2–3A) + 5V (500mA)</text>
+
+  <!-- Legend -->
+  <g transform="translate(880, 34)">
+    <rect x="0" y="0" width="520" height="48" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <line x1="16" y1="18" x2="46" y2="18" stroke="#dc2626" stroke-width="3.5"/>
+    <text x="54" y="22" class="wire-lbl" fill="#dc2626">5V (500mA)</text>
+    <line x1="150" y1="18" x2="180" y2="18" stroke="#ea580c" stroke-width="3.5"/>
+    <text x="188" y="22" class="wire-lbl" fill="#ea580c">3.3V (2–3A)</text>
+    <line x1="290" y1="18" x2="320" y2="18" stroke="#1f2937" stroke-width="3.5"/>
+    <text x="328" y="22" class="wire-lbl" fill="#1f2937">GND</text>
+    <line x1="390" y1="18" x2="420" y2="18" stroke="#2563eb" stroke-width="3"/>
+    <text x="428" y="22" class="wire-lbl" fill="#2563eb">SPI2 (SD)</text>
+
+    <line x1="16" y1="36" x2="46" y2="36" stroke="#059669" stroke-width="3"/>
+    <text x="54" y="40" class="wire-lbl" fill="#059669">I2C0 SDA</text>
+    <line x1="150" y1="36" x2="180" y2="36" stroke="#7c3aed" stroke-width="3"/>
+    <text x="188" y="40" class="wire-lbl" fill="#7c3aed">I2C0 SCL</text>
+    <line x1="290" y1="36" x2="320" y2="36" stroke="#64748b" stroke-width="2.5" stroke-dasharray="6,4"/>
+    <text x="328" y="40" class="wire-lbl" fill="#64748b">Opsiyonel UART0 (Debug)</text>
+  </g>
+
+  <!-- ==================== POWER BOARD (LEFT TOP) ==================== -->
+  <g transform="translate(40, 120)" filter="url(#shadow)">
+    <rect x="0" y="0" width="270" height="230" rx="10" fill="#ffffff" stroke="#334155" stroke-width="2"/>
+    <rect x="0" y="0" width="270" height="48" rx="10" fill="#1e293b"/>
+    <rect x="0" y="34" width="270" height="14" fill="#1e293b"/>
+    <text x="16" y="24" class="box-title">GÜÇ KARTI (Besleme)</text>
+    <text x="16" y="41" class="box-sub">Çift Çıkışlı Regüle Kaynak</text>
+
+    <!-- Switch / Fuse note -->
+    <rect x="14" y="62" width="242" height="28" rx="5" fill="#fef2f2" stroke="#fca5a5"/>
+    <text x="24" y="80" class="pin-note" fill="#991b1b" font-weight="700">USB takarken bu gücü KES (Anahtar/Fiş)</text>
+
+    <!-- Pins on right edge -->
+    <circle cx="270" cy="118" r="5.5" fill="#ea580c"/>
+    <text x="256" y="122" text-anchor="end" class="pin">3.3V OUT (2–3A)</text>
+
+    <circle cx="270" cy="158" r="5.5" fill="#dc2626"/>
+    <text x="256" y="162" text-anchor="end" class="pin">5V OUT (500mA)</text>
+
+    <circle cx="270" cy="198" r="5.5" fill="#1f2937"/>
+    <text x="256" y="202" text-anchor="end" class="pin">GND (Ortak)</text>
+  </g>
+
+  <!-- Decoupling Capacitors Callout Box -->
+  <g transform="translate(40, 380)">
+    <rect x="0" y="0" width="270" height="140" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+    <text x="14" y="24" class="cap-text" fill="#92400e">DEKUPLAJ KAPASİTÖRLERİ (Önerilen)</text>
+    <text x="14" y="48" class="note-text">• LOLIN 3V3–GND yakınına:</text>
+    <text x="24" y="66" class="pin" fill="#b45309">220 µF (10V+) + 100 nF</text>
+    <text x="14" y="92" class="note-text">• HW-125 5V–GND yakınına:</text>
+    <text x="24" y="110" class="pin" fill="#b45309">100–220 µF (10V+) + 100 nF</text>
+    <text x="14" y="130" class="pin-note">(Wi-Fi TX + SD yazma piklerini sönümler)</text>
+  </g>
+
+  <!-- ==================== OPTIONAL CP2102 UART (LEFT BOTTOM) ==================== -->
+  <g transform="translate(40, 560)" filter="url(#shadow)">
+    <rect x="0" y="0" width="270" height="175" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.8" stroke-dasharray="6,4"/>
+    <rect x="0" y="0" width="270" height="46" rx="10" fill="#475569"/>
+    <rect x="0" y="34" width="270" height="12" fill="#475569"/>
+    <text x="16" y="23" class="box-title">CP2102 USB-UART (Opsiyonel)</text>
+    <text x="16" y="39" class="box-sub">Sadece masaüstü konsol/debug (115200)</text>
+
+    <circle cx="270" cy="76" r="5" fill="#64748b"/>
+    <text x="256" y="80" text-anchor="end" class="pin">RXD  ← (ESP TX)</text>
+
+    <circle cx="270" cy="108" r="5" fill="#64748b"/>
+    <text x="256" y="112" text-anchor="end" class="pin">TXD  → (ESP RX)</text>
+
+    <circle cx="270" cy="140" r="5" fill="#1f2937"/>
+    <text x="256" y="144" text-anchor="end" class="pin">GND</text>
+
+    <text x="16" y="164" class="pin-note" fill="#b91c1c" font-weight="700">✗ VCC / 3V3 / 5V PININI BAĞLAMA!</text>
+  </g>
+
+  <!-- ==================== LOLIN S2 MINI (CENTER) ==================== -->
+  <g transform="translate(460, 120)" filter="url(#shadow)">
+    <rect x="0" y="0" width="330" height="580" rx="12" fill="#ffffff" stroke="#0f172a" stroke-width="2.5"/>
+    <rect x="0" y="0" width="330" height="56" rx="12" fill="#0f172a"/>
+    <rect x="0" y="42" width="330" height="14" fill="#0f172a"/>
+    <text x="18" y="26" class="box-title">WEMOS LOLIN ESP32-S2 Mini</text>
+    <text x="18" y="44" class="box-sub">3.3V Lojik  |  Wi-Fi AP + SPI2 + I2C0 + UART0</text>
+
+    <!-- Left side pins (Power + UART) -->
+    <circle cx="0" cy="118" r="6" fill="#ea580c"/>
+    <text x="16" y="122" class="pin">3V3</text>
+    <text x="58" y="122" class="pin-note">(Güç girişi 3.3V)</text>
+
+    <circle cx="0" cy="158" r="6" fill="#94a3b8"/>
+    <text x="16" y="162" class="pin" fill="#94a3b8">VBUS</text>
+    <text x="64" y="162" class="pin-note" fill="#b91c1c">BOŞTA BIRAK!</text>
+
+    <circle cx="0" cy="198" r="6" fill="#1f2937"/>
+    <text x="16" y="202" class="pin">GND</text>
+
+    <!-- Internal Divider -->
+    <line x1="16" y1="230" x2="314" y2="230" stroke="#e2e8f0" stroke-width="1.5"/>
+    <text x="165" y="250" text-anchor="middle" class="pin-note" font-weight="700">SPI2 (microSD @ 4 MHz)</text>
+
+    <!-- Right side SPI2 pins -->
+    <circle cx="330" cy="276" r="6" fill="#2563eb"/>
+    <text x="314" y="280" text-anchor="end" class="pin">GPIO10  (SD CS)</text>
+
+    <circle cx="330" cy="308" r="6" fill="#2563eb"/>
+    <text x="314" y="312" text-anchor="end" class="pin">GPIO11  (SD MOSI)</text>
+
+    <circle cx="330" cy="340" r="6" fill="#2563eb"/>
+    <text x="314" y="344" text-anchor="end" class="pin">GPIO12  (SD SCK)</text>
+
+    <circle cx="330" cy="372" r="6" fill="#2563eb"/>
+    <text x="314" y="376" text-anchor="end" class="pin">GPIO13  (SD MISO)</text>
+
+    <!-- Internal Divider -->
+    <line x1="16" y1="402" x2="314" y2="402" stroke="#e2e8f0" stroke-width="1.5"/>
+    <text x="165" y="422" text-anchor="middle" class="pin-note" font-weight="700">I2C0 (3 Sensör Ortak Bus @ 100 kHz)</text>
+
+    <!-- Right side I2C0 pins -->
+    <circle cx="330" cy="452" r="6" fill="#059669"/>
+    <text x="314" y="456" text-anchor="end" class="pin">GPIO33  (I2C0 SDA)</text>
+
+    <circle cx="330" cy="488" r="6" fill="#7c3aed"/>
+    <text x="314" y="492" text-anchor="end" class="pin">GPIO35  (I2C0 SCL)</text>
+
+    <!-- Internal Divider -->
+    <line x1="16" y1="514" x2="314" y2="514" stroke="#e2e8f0" stroke-width="1.5"/>
+
+    <!-- Left side UART0 pins -->
+    <circle cx="0" cy="516" r="5.5" fill="#64748b"/>
+    <text x="16" y="520" class="pin">GPIO16</text>
+    <text x="76" y="520" class="pin-note">(UART0 TX)</text>
+
+    <circle cx="0" cy="548" r="5.5" fill="#64748b"/>
+    <text x="16" y="552" class="pin">GPIO17</text>
+    <text x="76" y="552" class="pin-note">(UART0 RX)</text>
+  </g>
+
+  <!-- ==================== HW-125 microSD MODULE (RIGHT TOP) ==================== -->
+  <g transform="translate(1030, 120)" filter="url(#shadow)">
+    <rect x="0" y="0" width="350" height="250" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+    <rect x="0" y="0" width="350" height="48" rx="10" fill="#1d4ed8"/>
+    <rect x="0" y="34" width="350" height="14" fill="#1d4ed8"/>
+    <text x="16" y="24" class="box-title">HW-125 microSD Modülü</text>
+    <text x="16" y="41" class="box-sub">Dahili AMS1117-3.3 + 74LVC125A  |  5V Besleme Şart</text>
+
+    <circle cx="0" cy="74" r="5.5" fill="#dc2626"/>
+    <text x="16" y="78" class="pin">VCC</text>
+    <text x="64" y="78" class="pin-note" fill="#dc2626" font-weight="700">← 5V (500mA raydan!)</text>
+
+    <circle cx="0" cy="104" r="5.5" fill="#1f2937"/>
+    <text x="16" y="108" class="pin">GND</text>
+
+    <circle cx="0" cy="138" r="5.5" fill="#2563eb"/>
+    <text x="16" y="142" class="pin">CS</text>
+    <text x="64" y="142" class="pin-note">← GPIO10</text>
+
+    <circle cx="0" cy="168" r="5.5" fill="#2563eb"/>
+    <text x="16" y="172" class="pin">MOSI</text>
+    <text x="64" y="172" class="pin-note">← GPIO11</text>
+
+    <circle cx="0" cy="198" r="5.5" fill="#2563eb"/>
+    <text x="16" y="202" class="pin">SCK</text>
+    <text x="64" y="202" class="pin-note">← GPIO12</text>
+
+    <circle cx="0" cy="228" r="5.5" fill="#2563eb"/>
+    <text x="16" y="232" class="pin">MISO</text>
+    <text x="64" y="232" class="pin-note">→ GPIO13</text>
+  </g>
+
+  <!-- ==================== SENSOR 1: MPU6050 (RIGHT MID-1) ==================== -->
+  <g transform="translate(1030, 405)" filter="url(#shadow)">
+    <rect x="0" y="0" width="350" height="125" rx="10" fill="#ffffff" stroke="#047857" stroke-width="2"/>
+    <rect x="0" y="0" width="350" height="36" rx="10" fill="#047857"/>
+    <rect x="0" y="24" width="350" height="12" fill="#047857"/>
+    <text x="16" y="23" class="box-title">MPU6050 (GY-521) — I2C 0x68</text>
+
+    <circle cx="0" cy="54" r="5" fill="#ea580c"/>
+    <text x="14" y="58" class="pin">VCC</text><text x="60" y="58" class="pin-note">← 3.3V</text>
+
+    <circle cx="0" cy="76" r="5" fill="#1f2937"/>
+    <text x="14" y="80" class="pin">GND</text><text x="60" y="80" class="pin-note">← Ortak GND</text>
+
+    <circle cx="0" cy="98" r="5" fill="#059669"/>
+    <text x="14" y="102" class="pin">SDA</text><text x="60" y="102" class="pin-note">← GPIO33</text>
+
+    <circle cx="0" cy="116" r="5" fill="#7c3aed"/>
+    <text x="14" y="120" class="pin">SCL</text><text x="60" y="120" class="pin-note">← GPIO35</text>
+
+    <rect x="175" y="46" width="162" height="68" rx="6" fill="#ecfdf5" stroke="#6ee7b7"/>
+    <text x="184" y="65" class="pin" fill="#065f46">AD0 → GND (0x68)</text>
+    <text x="184" y="84" class="pin-note">XDA, XCL, INT: Boşta</text>
+    <text x="184" y="102" class="pin-note">Ana EKF sensörü (Acc+Gyro)</text>
+  </g>
+
+  <!-- ==================== SENSOR 2: LSM303DLHC (RIGHT MID-2) ==================== -->
+  <g transform="translate(1030, 550)" filter="url(#shadow)">
+    <rect x="0" y="0" width="350" height="125" rx="10" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
+    <rect x="0" y="0" width="350" height="36" rx="10" fill="#0f766e"/>
+    <rect x="0" y="24" width="350" height="12" fill="#0f766e"/>
+    <text x="16" y="23" class="box-title">LSM303DLHC (GY-511) — 0x19 / 0x1E</text>
+
+    <circle cx="0" cy="54" r="5" fill="#ea580c"/>
+    <text x="14" y="58" class="pin">VCC</text><text x="60" y="58" class="pin-note">← 3.3V</text>
+
+    <circle cx="0" cy="76" r="5" fill="#1f2937"/>
+    <text x="14" y="80" class="pin">GND</text><text x="60" y="80" class="pin-note">← Ortak GND</text>
+
+    <circle cx="0" cy="98" r="5" fill="#059669"/>
+    <text x="14" y="102" class="pin">SDA</text><text x="60" y="102" class="pin-note">← GPIO33</text>
+
+    <circle cx="0" cy="116" r="5" fill="#7c3aed"/>
+    <text x="14" y="120" class="pin">SCL</text><text x="60" y="120" class="pin-note">← GPIO35</text>
+
+    <rect x="175" y="46" width="162" height="68" rx="6" fill="#f0fdfa" stroke="#5eead4"/>
+    <text x="184" y="65" class="pin" fill="#115e59">Sabit Adresler:</text>
+    <text x="184" y="84" class="pin-note">Accel=0x19, Mag=0x1E</text>
+    <text x="184" y="102" class="pin-note">INT1, INT2, DRDY: Boşta</text>
+  </g>
+
+  <!-- ==================== SENSOR 3: ADXL345 (RIGHT BOTTOM) ==================== -->
+  <g transform="translate(1030, 695)" filter="url(#shadow)">
+    <rect x="0" y="0" width="350" height="130" rx="10" fill="#ffffff" stroke="#0369a1" stroke-width="2"/>
+    <rect x="0" y="0" width="350" height="36" rx="10" fill="#0369a1"/>
+    <rect x="0" y="24" width="350" height="12" fill="#0369a1"/>
+    <text x="16" y="23" class="box-title">ADXL345 (GY-291) — I2C 0x53</text>
+
+    <circle cx="0" cy="54" r="5" fill="#ea580c"/>
+    <text x="14" y="58" class="pin">VCC</text><text x="60" y="58" class="pin-note">← 3.3V</text>
+
+    <circle cx="0" cy="76" r="5" fill="#1f2937"/>
+    <text x="14" y="80" class="pin">GND</text><text x="60" y="80" class="pin-note">← Ortak GND</text>
+
+    <circle cx="0" cy="98" r="5" fill="#059669"/>
+    <text x="14" y="102" class="pin">SDA</text><text x="60" y="102" class="pin-note">← GPIO33</text>
+
+    <circle cx="0" cy="116" r="5" fill="#7c3aed"/>
+    <text x="14" y="120" class="pin">SCL</text><text x="60" y="120" class="pin-note">← GPIO35</text>
+
+    <rect x="175" y="44" width="162" height="76" rx="6" fill="#f0f9ff" stroke="#7dd3fc"/>
+    <text x="184" y="63" class="pin" fill="#0c4a6e">CS  → 3.3V (I2C modu!)</text>
+    <text x="184" y="82" class="pin" fill="#0c4a6e">SDO → GND  (0x53)</text>
+    <text x="184" y="104" class="pin-note">INT1, INT2: Boşta</text>
+  </g>
+
+  <!-- ==================== WIRES: POWER ==================== -->
+  <!-- 3.3V main trunk: Power(310,238) -> LOLIN 3V3(460,238) AND routed cleanly under LOLIN to Sensors bus at x=870 -->
+  <path d="M 310 238 L 460 238" fill="none" stroke="#ea580c" stroke-width="4"/>
+  <circle cx="385" cy="238" r="5" fill="#ea580c"/>
+  <path d="M 385 238 L 385 735 L 870 735 L 870 459 L 1030 459" fill="none" stroke="#ea580c" stroke-width="3.2"/>
+  <circle cx="870" cy="604" r="4.5" fill="#ea580c"/>
+  <path d="M 870 604 L 1030 604" fill="none" stroke="#ea580c" stroke-width="3.2"/>
+  <circle cx="870" cy="735" r="4.5" fill="#ea580c"/>
+  <path d="M 870 735 L 870 749 L 1030 749" fill="none" stroke="#ea580c" stroke-width="3.2"/>
+  <text x="332" y="230" class="wire-lbl" fill="#ea580c">3.3V (2–3A)</text>
+
+  <!-- 5V wire: Power(310,278) -> routed above LOLIN -> HW-125 VCC(1030,194) -->
+  <path d="M 310 278 L 350 278 L 350 100 L 965 100 L 965 194 L 1030 194" fill="none" stroke="#dc2626" stroke-width="3.5"/>
+  <text x="640" y="94" text-anchor="middle" class="wire-lbl" fill="#dc2626">5V (500mA) — YALNIZCA HW-125 SD MODÜLÜNE</text>
+
+  <!-- GND main trunk: Power(310,318) -> LOLIN GND(460,318), CP2102 GND, HW-125 GND, and Sensors GND bus at x=895 -->
+  <path d="M 310 318 L 460 318" fill="none" stroke="#1f2937" stroke-width="4"/>
+  <circle cx="410" cy="318" r="5" fill="#1f2937"/>
+  <!-- GND to CP2102 -->
+  <path d="M 410 318 L 410 700 L 310 700" fill="none" stroke="#1f2937" stroke-width="2.5" stroke-dasharray="6,4"/>
+  <!-- GND down & right to right-side bus x=895 -->
+  <path d="M 410 700 L 410 760 L 895 760 L 895 224 L 1030 224" fill="none" stroke="#1f2937" stroke-width="3.2"/>
+  <circle cx="895" cy="481" r="4.5" fill="#1f2937"/>
+  <path d="M 895 481 L 1030 481" fill="none" stroke="#1f2937" stroke-width="3.2"/>
+  <circle cx="895" cy="626" r="4.5" fill="#1f2937"/>
+  <path d="M 895 626 L 1030 626" fill="none" stroke="#1f2937" stroke-width="3.2"/>
+  <circle cx="895" cy="760" r="4.5" fill="#1f2937"/>
+  <path d="M 895 760 L 895 771 L 1030 771" fill="none" stroke="#1f2937" stroke-width="3.2"/>
+  <text x="332" y="310" class="wire-lbl" fill="#1f2937">GND (Ortak)</text>
+
+  <!-- ==================== WIRES: SPI2 (LOLIN -> HW-125) ==================== -->
+  <!-- CS: (790,396) -> (1030,258) -->
+  <path d="M 790 396 L 830 396 L 830 258 L 1030 258" fill="none" stroke="#2563eb" stroke-width="2.8"/>
+  <!-- MOSI: (790,428) -> (1030,288) -->
+  <path d="M 790 428 L 845 428 L 845 288 L 1030 288" fill="none" stroke="#2563eb" stroke-width="2.8"/>
+  <!-- SCK: (790,460) -> (1030,318) -->
+  <path d="M 790 460 L 860 460 L 860 318 L 1030 318" fill="none" stroke="#2563eb" stroke-width="2.8"/>
+  <!-- MISO: (790,492) -> (1030,348) -->
+  <path d="M 790 492 L 875 492 L 875 348 L 1030 348" fill="none" stroke="#2563eb" stroke-width="2.8"/>
+
+  <!-- ==================== WIRES: I2C0 (LOLIN -> 3 SENSORS) ==================== -->
+  <!-- SDA: (790,572) -> vertical bus at x=940 -> MPU(503), LSM(648), ADXL(793) -->
+  <path d="M 790 572 L 940 572 L 940 503 L 1030 503" fill="none" stroke="#059669" stroke-width="3"/>
+  <circle cx="940" cy="572" r="4.5" fill="#059669"/>
+  <path d="M 940 572 L 940 793 L 1030 793" fill="none" stroke="#059669" stroke-width="3"/>
+  <circle cx="940" cy="648" r="4.5" fill="#059669"/>
+  <path d="M 940 648 L 1030 648" fill="none" stroke="#059669" stroke-width="3"/>
+
+  <!-- SCL: (790,608) -> vertical bus at x=975 -> MPU(521), LSM(666), ADXL(811) -->
+  <path d="M 790 608 L 975 608 L 975 521 L 1030 521" fill="none" stroke="#7c3aed" stroke-width="3"/>
+  <circle cx="975" cy="608" r="4.5" fill="#7c3aed"/>
+  <path d="M 975 608 L 975 811 L 1030 811" fill="none" stroke="#7c3aed" stroke-width="3"/>
+  <circle cx="975" cy="666" r="4.5" fill="#7c3aed"/>
+  <path d="M 975 666 L 1030 666" fill="none" stroke="#7c3aed" stroke-width="3"/>
+
+  <!-- ==================== WIRES: OPTIONAL UART0 (LOLIN <-> CP2102) ==================== -->
+  <!-- ESP TX GPIO16 (460,636) -> CP2102 RXD (310,636) -->
+  <path d="M 460 636 L 310 636" fill="none" stroke="#64748b" stroke-width="2.5" stroke-dasharray="6,4"/>
+  <!-- ESP RX GPIO17 (460,668) -> CP2102 TXD (310,668) -->
+  <path d="M 460 668 L 310 668" fill="none" stroke="#64748b" stroke-width="2.5" stroke-dasharray="6,4"/>
+
+  <!-- ==================== CRITICAL WARNINGS FOOTER ==================== -->
+  <g transform="translate(40, 795)">
+    <rect x="0" y="0" width="800" height="108" rx="10" fill="#fef2f2" stroke="#ef4444" stroke-width="1.8"/>
+    <text x="18" y="25" class="note-title">KRİTİK PAKETLEME KONTROL LİSTESİ</text>
+    <text x="18" y="47" class="note-text">1. Harici 3.3V güç bağlıyken LOLIN S2 Mini USB portunu ASLA takma (önce gücü kes, sonra USB tak).</text>
+    <text x="18" y="67" class="note-text">2. ADXL345 I2C çalışması için CS → 3.3V ve SDO → GND bağlı olmalı; MPU6050 AD0 → GND (0x68).</text>
+    <text x="18" y="87" class="note-text">3. 3 sensör kartını aynı sert plakaya (vidalı/rijit) sabitle; gücü vermeden 3.3V (3.25–3.35V) ve 5V çıkışlarını multimetre ile ölç.</text>
+  </g>
+</svg>
